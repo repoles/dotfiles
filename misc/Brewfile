@@ -56,7 +56,7 @@ brew 'rsync' # since macOS Sequoia is now using openrsync
 
 cask 'arq'
 cask 'hazel'
-# cask 'raycast'
+cask 'raycast'
 cask 'keyboard-maestro'
 
 cask 'jetbrains-toolbox'
