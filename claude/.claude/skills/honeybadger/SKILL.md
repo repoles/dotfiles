@@ -27,6 +27,10 @@ path (it isn't on `PATH`; the `hb` that is on `PATH` is the upstream binary, wit
 ~/.claude/skills/honeybadger/scripts/hb projects list
 ```
 
+Type that full path in every command. Don't put it in a shell variable or alias first
+(`HB=…; $HB …`): the permission allowlist matches the literal command text, so only
+`~/.claude/skills/honeybadger/scripts/hb …` runs without a prompt.
+
 Flags, subcommands and `--help` all pass straight through, so the upstream docs apply
 unchanged.
 

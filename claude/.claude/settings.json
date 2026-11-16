@@ -5,7 +5,22 @@
     "sessionUrl": false
   },
   "permissions": {
-    "defaultMode": "default"
+    "defaultMode": "default",
+    "allow": [
+      "Bash(zcat *)",
+      "Bash(tmux capture-pane *)",
+      "Bash(WACLI_READONLY=1 wacli *)",
+      "Bash(basecamp cards show *)",
+      "Bash(basecamp todos show *)",
+      "Bash(basecamp people list *)",
+      "Bash(~/.claude/skills/zendesk/scripts/zdapi GET *)",
+      "Bash(~/.claude/skills/honeybadger/scripts/hb insights query *)",
+      "Bash(~/.claude/skills/honeybadger/scripts/hb faults list *)",
+      "Bash(~/.claude/skills/honeybadger/scripts/hb faults notices *)",
+      "Bash(~/.claude/skills/honeybadger/scripts/hb faults get *)",
+      "Bash(~/.claude/skills/honeybadger/scripts/hb projects list *)",
+      "Bash(~/.claude/skills/honeybadger/scripts/hb uptime outages *)"
+    ]
   },
   "cleanupPeriodDays": 365,
   "hooks": {

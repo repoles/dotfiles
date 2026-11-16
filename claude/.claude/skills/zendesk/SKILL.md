@@ -74,6 +74,10 @@ Pipe into `jq` freely — a failed call produces no stdout, so it won't feed jq 
 Every `zdapi` in the examples below means this wrapper, invoked by path (it isn't on `PATH`):
 `~/.claude/skills/zendesk/scripts/zdapi GET /tickets.json`
 
+Type that full path in every command. Don't put it in a shell variable or alias first
+(`Z=…; $Z GET …`): the permission allowlist matches the literal command text, so only
+`~/.claude/skills/zendesk/scripts/zdapi GET …` runs without a prompt.
+
 ## Reading
 
 ```bash
