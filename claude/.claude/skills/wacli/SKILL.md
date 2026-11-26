@@ -84,7 +84,13 @@ The store takes a lock, and a sync running elsewhere (another session waiting on
 makes any write fail with *"store is locked (another wacli is running?)"*. Pass the global
 `--lock-wait 60s` on every write (`send`, `sync`, `media download`), and in a script that
 sends several items, check at the end that every one reported success instead of letting a
-`set -e` abort halfway with part of the batch delivered.
+`set -e` abort halfway with part of the batch delivered. In that script, send stderr to a
+file rather than `2>/dev/null` (a silent `2>/dev/null | jq` once hid a failed send), and once
+it finishes, confirm in `messages list` that everything arrived.
+
+The Bash tool's shell is zsh, which does not word-split parameter expansions:
+`${cap:+--caption "$cap"}` becomes **one** argument and wacli rejects it as
+`unknown flag: --caption ...`. Use an `if` with two commands, or an array.
 
 ## Default to read-only
 
@@ -119,9 +125,16 @@ works on your own recent messages, and recipients still saw the notification.
 - `--message-escapes` is required for `\n` to become a real line break.
 - `send text|file --reply-to <MsgID> --reply-to-sender <JID>` quotes correctly on the phone,
   but the sent row in the local store has no `quoted_msg_id`. That is not a failure.
+- `--reply-to` fails with *"stored message has no supported text content"* when the quoted
+  message has no text (it shows as `(message)`). Send without the quote and mention the
+  person instead.
 - A contact's chat can exist under both the phone JID (`...@s.whatsapp.net`) and a LID
   (`...@lid`); sends often go out to the LID but land in the same conversation. List and
   search by both JIDs.
+- **Mentions in a group go by LID, not phone number**: others' messages show
+  `@220559606546647`, not `@5531...`. Look the LID up by phone (read-only):
+  `sqlite3 "file:$HOME/.local/state/wacli-<account>/session.db?mode=ro" "select * from whatsmeow_lid_map where pn like '%<phone>%'"`,
+  then put `@<LID>` in the text **and** pass `--mention <LID>@lid`.
 - Other writes are equally real: `chats mark-read`, `send react`, `presence`, `groups`.
   Same confirmation rule.
 
@@ -134,6 +147,11 @@ wacli chats list --query "family" --json
 
 # Name → JID (needed by every --chat flag)
 wacli contacts search "maria" --json
+
+# Groups: a group's name in `chats list` can be stale (it may show a member's name),
+# so `chats list --query` misses it. `groups list` reads the local DB and works under
+# WACLI_READONLY; `groups info` / `groups refresh` are live and write the store.
+wacli groups list --json | jq '.data[] | select(.Name | test("protheus"; "i"))'
 
 # Find a message, then read around it
 wacli messages search "invoice" --after 2026-08-01 --limit 20 --json
@@ -150,6 +168,22 @@ wacli media download --chat <CHAT_JID> --id <MSG_ID> --output <path>
 
 `--full` disables table truncation; prefer `--json` whenever the text body matters, since
 tables cut it.
+
+**Voice notes can be heard** — never say they can't. The ask often lives in the audio, so
+transcribe recent ones before summarizing a conversation (local whisper.cpp, nothing
+leaves the machine):
+
+```bash
+wacli --lock-wait 60s media download --chat <CHAT_JID> --id <MSG_ID> --output x.ogg
+ffmpeg -i x.ogg -ar 16000 -ac 1 x.wav
+whisper-cli -m ~/.cache/whisper/ggml-large-v3-turbo-q5_0.bin -l pt -nt -np -f x.wav
+```
+
+Use that model path directly. If the model is gone, look only in `~/.cache`, or ask.
+Never run a recursive `find`/`ls` over `~`: it walks into Downloads, Pictures, Desktop
+and Documents, and macOS prompts the user for access to them.
+
+A request sent "no particular" / "no privado" means the direct chat, not the group.
 
 ## JSON gotchas
 
