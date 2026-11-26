@@ -297,15 +297,34 @@ pane_id=$(printf '%s' "$text" | tmux new-pane -t "$window_id" -d -A -I -P -F '#{
   -Y "$((anchor - height - 4))" \
   -T "$(printf '%s' "$title" | sed 's/#/##/g')" \
   -s "$style" -R "$style") || exit 1
+# A toast is a pane of the window it is raised in, so it keeps that window
+# alive: when the user closes the last pane of their own there, the window
+# stays up showing nothing but the toast until its timer takes it down. This
+# hook closes a window as soon as all it holds are toasts. It goes on the
+# layout because that is the one event raised for a pane leaving the window
+# however it leaves, by its command exiting, by kill-pane or by break-pane, and
+# the one whose #{hook_window} names the window it left. A target is not
+# expanded as a format, so run-shell -C expands the command first and then runs
+# it as a tmux command, with no shell; the doubled # keep the test for that
+# expansion, to be made against the window the hook names. A floating pane of
+# the user's own is not a toast, and the window stays up for it. The hook is
+# global and set at a fixed index, so every toast asks for the same one and
+# hooks the user sets under the same name are left alone.
+cleanup='run-shell -C "if -F -t #{hook_window}'
+cleanup="$cleanup '##{P:##{?##{&&:##{pane_floating_flag},##{@toast}},,x}}'"
+cleanup="$cleanup '' 'kill-window -t #{hook_window}'\""
+
 # The border status is set on the pane alone, so the user's own panes keep
 # whatever borders they had. It is drawn on the border row itself, so the box
 # keeps the height the text was folded to.
 if [ -n "$title" ]; then
   tmux set -p -t "$pane_id" @toast 1 \
+    \; set-hook -gw 'window-layout-changed[100]' "$cleanup" \
     \; set -p -t "$pane_id" pane-border-status top \
     \; set -p -t "$pane_id" pane-border-format " $label "
 else
-  tmux set -p -t "$pane_id" @toast 1
+  tmux set -p -t "$pane_id" @toast 1 \
+    \; set-hook -gw 'window-layout-changed[100]' "$cleanup"
 fi
 
 # Removed from outside on purpose: a pane whose own command exits fires the

@@ -515,6 +515,55 @@ class TmuxToastTest(unittest.TestCase):
         finally:
             self.command('kill-pane', '-t', split)
 
+    def raise_in_new_window(self, *extra):
+        """Open a window, raise a toast in it and return the window."""
+        original = self.command('display-message', '-p', '#{window_id}').stdout.strip()
+        window = self.command('new-window', '-P', '-F', '#{window_id}',
+                              'sleep', '120').stdout.strip()
+        self.addCleanup(self.command, 'kill-window', '-t', window, check=False)
+        self.addCleanup(self.command, 'select-window', '-t', original, check=False)
+        for command in extra:
+            command(window)
+        subprocess.run(['sh', str(self.script), '-d', '30', 'hello'],
+                       env=self.env, capture_output=True, check=True)
+        self.assertEqual(len(self.toast_panes()), 1, 'the toast was not raised')
+        return window
+
+    def windows(self):
+        return self.command('list-windows', '-F', '#{window_id}').stdout.split()
+
+    def test_a_window_left_with_only_toasts_closes(self):
+        window = self.raise_in_new_window()
+        subprocess.run(['sh', str(self.script), '-d', '30', 'again'],
+                       env=self.env, capture_output=True, check=True)
+        self.command('kill-pane', '-t', window + '.0')
+        self.assertNotIn(window, self.windows())
+        self.assertEqual(self.toast_panes(), [])
+
+    def test_a_window_whose_command_exits_under_a_toast_closes(self):
+        window = self.raise_in_new_window()
+        self.command('respawn-pane', '-k', '-t', window + '.0', 'true')
+        deadline = time.monotonic() + 3
+        while window in self.windows() and time.monotonic() < deadline:
+            time.sleep(.02)
+        self.assertNotIn(window, self.windows())
+
+    def test_a_window_with_a_pane_of_its_own_left_stays(self):
+        def split(window):
+            self.command('split-window', '-d', '-t', window, 'sleep', '120')
+        window = self.raise_in_new_window(split)
+        self.command('kill-pane', '-t', window + '.0')
+        self.assertIn(window, self.windows())
+        self.assertEqual(len(self.toast_panes()), 1)
+
+    def test_a_window_with_a_floating_pane_of_its_own_left_stays(self):
+        def float_one(window):
+            self.command('new-pane', '-d', '-t', window, '-x', '20', '-y', '5',
+                         'sleep', '120')
+        window = self.raise_in_new_window(float_one)
+        self.command('kill-pane', '-t', window + '.0')
+        self.assertIn(window, self.windows())
+
     def test_concurrent_toasts_have_separate_positions(self):
         with tempfile.TemporaryDirectory(prefix='tmux-toast-concurrent-') as directory:
             wrapper = Path(directory) / 'tmux'
