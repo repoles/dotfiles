@@ -142,8 +142,9 @@ wacli messages context --chat <CHAT_JID> --id <MSG_ID> --before 10 --after 10
 # One chat's recent history
 wacli messages list --chat <CHAT_JID> --limit 50 --asc --json
 
-# Media
-wacli messages search "" --chat <CHAT_JID> --has-media --type image --json
+# Media (`messages search` refuses an empty query, so list and filter instead)
+wacli messages list --chat <CHAT_JID> --limit 200 --json \
+  | jq '.data.messages[] | select(.MediaType == "image")'
 wacli media download --chat <CHAT_JID> --id <MSG_ID> --output <path>
 ```
 
@@ -165,9 +166,12 @@ Use `DisplayText` for rendering (it resolves system events); `Text` is the raw b
 `Revoked` / `DeletedForMe` rows still exist — filter them out when summarizing a
 conversation.
 
-- **A document's caption is only in `MediaCaption`** (file name in `Filename`); `DisplayText`
-  and `Text` just say "Sent document". People often answer by re-sending a file with the
-  reply in the caption, so search those fields before concluding there was no answer.
+- **A media caption is never in `DisplayText`.** For any image, video or document,
+  `DisplayText` just says "Sent image" / "Sent video" / "Sent document"; the caption is in
+  `Text` and `MediaCaption` (a document's file name in `Filename`). When `DisplayText`
+  starts with "Sent ", render `Text` instead. Requests often arrive as a screenshot with
+  the whole ask in the caption, and people answer by re-sending a file with the reply in
+  it, so read the caption before concluding a message has no text.
 - An own (`FromMe`) message with **empty text** right after someone's question is most
   likely the user's reply that failed to decode. Do not report the question as unanswered;
   ask.
