@@ -49,8 +49,9 @@ stale DB produces a confident wrong answer.**
 wacli doctor            # STORE, AUTHENTICATED, CONNECTED, LAST_SYNC, MESSAGES, CHATS
 ```
 
-Compare `LAST_SYNC` to now. If the question is about *recent* activity and the DB is
-stale, sync before answering — and say that you did:
+**`LAST_SYNC` is not when the last sync ran**: it is the timestamp of the newest message in
+the store. A quiet hour looks exactly like a stale store, so it cannot prove freshness. If the
+question is about *recent* activity, always sync before answering — and say that you did:
 
 ```bash
 wacli sync --once --presence-mode quiet     # sync until idle, then exit
@@ -66,9 +67,24 @@ wacli sync --once --presence-mode quiet     # sync until idle, then exit
   for a linked (non-primary) device and are not failures. Judge the run by its exit code
   and the closing `Idle for 30s, exiting.` / `Messages stored: N` lines — never report a
   sync as broken because `[ERROR]` appeared.
+- **A clean sync can still miss a message.** The linked device sometimes never receives
+  one (likely one of those MAC failures), and nothing recovers it: `history backfill` only
+  asks for messages *older* than the oldest stored. When the user says something arrived
+  and it is not there after a sync, check the other account too, then ask them to paste or
+  forward it — do not insist that nothing came.
+- A store that has not synced for days takes several minutes to drain; run that sync in the
+  background.
 - Historical questions ("what did we agree in March?") need no sync — but old messages
   may simply never have been pulled. `wacli history coverage` shows the real range per
   chat; `wacli history backfill --chat <JID>` requests more from the primary device.
+
+## One process per store
+
+The store takes a lock, and a sync running elsewhere (another session waiting on a reply)
+makes any write fail with *"store is locked (another wacli is running?)"*. Pass the global
+`--lock-wait 60s` on every write (`send`, `sync`, `media download`), and in a script that
+sends several items, check at the end that every one reported success instead of letting a
+`set -e` abort halfway with part of the batch delivered.
 
 ## Default to read-only
 
@@ -96,7 +112,16 @@ works on your own recent messages, and recipients still saw the notification.
   them pick — do not guess with `--pick`.
 - **Never bulk-send.** One recipient per confirmed request; a loop over contacts is spam
   and risks the account.
+- **Space out consecutive messages** to the same recipient (text + files, several files):
+  wait a random 3–25 s between sends, e.g. `sleep $((3 + RANDOM % 23))`. The user worries
+  that Meta flags automated bursts and blocks wacli or the number itself. Put the sends in a
+  script and run it in the background, since a foreground `sleep` is blocked in the session.
 - `--message-escapes` is required for `\n` to become a real line break.
+- `send text|file --reply-to <MsgID> --reply-to-sender <JID>` quotes correctly on the phone,
+  but the sent row in the local store has no `quoted_msg_id`. That is not a failure.
+- A contact's chat can exist under both the phone JID (`...@s.whatsapp.net`) and a LID
+  (`...@lid`); sends often go out to the LID but land in the same conversation. List and
+  search by both JIDs.
 - Other writes are equally real: `chats mark-read`, `send react`, `presence`, `groups`.
   Same confirmation rule.
 
@@ -136,9 +161,16 @@ The shape under `.data` is **not** uniform:
   (`ChatJID`, `MsgID`, `SenderName`, `Timestamp`, `Text`, `MediaType`, `LocalPath`).
   `.data.fts` reports whether real full-text search was used or it fell back to `LIKE`.
 
-Use `DisplayText` for rendering (it resolves media captions and system events); `Text` is
-the raw body. `Revoked` / `DeletedForMe` rows still exist — filter them out when
-summarizing a conversation.
+Use `DisplayText` for rendering (it resolves system events); `Text` is the raw body.
+`Revoked` / `DeletedForMe` rows still exist — filter them out when summarizing a
+conversation.
+
+- **A document's caption is only in `MediaCaption`** (file name in `Filename`); `DisplayText`
+  and `Text` just say "Sent document". People often answer by re-sending a file with the
+  reply in the caption, so search those fields before concluding there was no answer.
+- An own (`FromMe`) message with **empty text** right after someone's question is most
+  likely the user's reply that failed to decode. Do not report the question as unanswered;
+  ask.
 
 ## Privacy
 
