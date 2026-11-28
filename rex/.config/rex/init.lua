@@ -4,18 +4,25 @@ local function open_in_window(ctx, program)
   local cwd
   if ctx.block_id ~= nil then
     local p = rex.block.call("com.superlogical.terminal", "process", { block_id = ctx.block_id })
-    if p ~= nil then
-      cwd = (p.foreground and p.foreground.cwd) or (p.child and p.child.cwd)
+    if p ~= nil and p.foreground ~= nil then
+      cwd = p.foreground.cwd
     end
   end
 
-  local _, err = rex.session.new_window{
+  local win, err = rex.session.new_window{
     layout = rex.layout.block{
       flavor  = "com.superlogical.terminal.shell",
       options = { command = { program }, cwd = cwd },
     },
   }
   if err ~= nil then error(err, 0) end
+
+  -- The server makes the new window active, but the app keeps
+  -- its own selected tab, so ask the app to show it
+  rex.client.queue("session.select", {
+    session_id = ctx.session_id,
+    window_id  = win.window_id,
+  })
 end
 
 rex.action{
