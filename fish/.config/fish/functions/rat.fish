@@ -6,9 +6,5 @@ function rat --description "Switch to a rex session or create one using zoxide"
         set dir (zoxide query $session); or return
         set id (rex new $session -c $dir --json | jq -r .session_id); or return
     end
-    if set -q REX_SESSION
-        rex do session.select session_id=$id
-    else
-        rex attach $id
-    end
+    rex do session.select session_id=$id
 end
