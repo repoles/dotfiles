@@ -9,10 +9,20 @@ local function open_in_window(ctx, program)
     end
   end
 
+  -- The command runs in fish's login environment, which doesn't
+  -- activate mise, so put mise's shims first, as start-agent.sh
+  -- does in tmux: they pick each project's version from the
+  -- directory a command runs in
+  local command = {
+    "/bin/sh", "-c",
+    'PATH="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims:$PATH" exec "$@"',
+    "sh", program,
+  }
+
   local win, err = rex.session.new_window{
     layout = rex.layout.block{
       flavor  = "com.superlogical.terminal.shell",
-      options = { command = { program }, cwd = cwd },
+      options = { command = command, cwd = cwd },
     },
   }
   if err ~= nil then error(err, 0) end
