@@ -1,6 +1,4 @@
-# Inside tmux the toast in tmux_notify.fish takes over, and a report sent
-# from there would need wrapping in tmux's passthrough to reach Rex at all.
-if status is-interactive; and set -q REX_BLOCK; and not set -q TMUX
+if status is-interactive; and set -q REX_BLOCK
     # Sends one Program Status Protocol (OSC 7501) report for the shell's own
     # record. Each report replaces the whole record, so every field it should
     # keep has to be sent again. Rex drops a report whose msg or title is not
@@ -34,18 +32,8 @@ if status is-interactive; and set -q REX_BLOCK; and not set -q TMUX
         # tab the user is on and keeps a setting for each state. No app is
         # given: Rex names the tab after it until the next command, and by now
         # the program it would name has already exited.
+        #
+        # The record is cleared before the next command by rex_status_clear.fish.
         __rex_notify_report state=$state title=$title msg=$msg
-        set -g __rex_notify_reported
-    end
-
-    # A finished record outlives the prompt that follows it, so without this
-    # the tab would go on saying the command finished while the next one runs.
-    # Clearing removes only the shell's record, leaving any that a program in
-    # the terminal reported under the root or its own id. Reporting idle
-    # instead would leave a record behind for the activity list to show.
-    function __rex_notify_clear --on-event fish_preexec
-        set -q __rex_notify_reported; or return
-        __rex_notify_report state=clear
-        set -e __rex_notify_reported
     end
 end
