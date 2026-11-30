@@ -1,6 +1,17 @@
--- Open a new window running a program and its arguments in the
--- focused pane's directory, like `rex window new --cwd $PWD -- argv`
-local function open_in_window(ctx, argv)
+-- Ask the app to show a tab of the session. The server makes a
+-- window active when told to, but the app keeps its own selected
+-- tab, so it has to be asked as well
+local function show_tab(ctx, tab)
+  rex.client.queue("session.select", {
+    session_id = ctx.session_id,
+    window_id  = tab.window_id,
+  })
+end
+
+-- Open a new tab running an agent and its arguments in the focused
+-- pane's directory, with mise's shims on PATH, kept open a few
+-- seconds after it exits
+local function open_agent(ctx, argv)
   local cwd
   if ctx.block_id ~= nil then
     local p = rex.block.call("com.superlogical.terminal", "process", { block_id = ctx.block_id })
@@ -36,21 +47,16 @@ local function open_in_window(ctx, argv)
   }
   if err ~= nil then error(err, 0) end
 
-  -- The server makes the new window active, but the app keeps
-  -- its own selected tab, so ask the app to show it. The app
-  -- ignores a window it hasn't heard of yet, and no event says
-  -- when it has, so give it a moment first
+  -- The app ignores a window it hasn't heard of yet, and no event
+  -- says when it has, so give it a moment first
   rex.exec({ "sleep", "0.2" })
-  rex.client.queue("session.select", {
-    session_id = ctx.session_id,
-    window_id  = win.window_id,
-  })
+  show_tab(ctx, win)
 end
 
 rex.action{
   name  = "claude",
   title = "Open Claude Code",
-  run   = function(ctx, args) open_in_window(ctx, { "claude" }) end,
+  run   = function(ctx, args) open_agent(ctx, { "claude" }) end,
 }
 
 -- Codex's shared background server keeps the environment of the
@@ -59,7 +65,7 @@ rex.action{
 rex.action{
   name  = "codex",
   title = "Open Codex",
-  run   = function(ctx, args) open_in_window(ctx, { "codex", "--no-daemon" }) end,
+  run   = function(ctx, args) open_agent(ctx, { "codex", "--no-daemon" }) end,
 }
 
 -- Rex's clear leaves a screen of blank lines behind, and a
@@ -75,9 +81,10 @@ rex.action{
   end,
 }
 
--- Tab keys like tmux's prefix+N, prefix+n and prefix+p. Rex's own
--- client.tab.* actions don't say whether they stay in the current
--- session, so these look the tabs up in the session the key was
+-- Tab keys like tmux's prefix+N, prefix+n, prefix+p and prefix+b.
+-- Rex's own client.tab.* actions count the tabs of every session in
+-- turn, so ctrl+tab on a session's last tab jumps to the next
+-- session. These look the tabs up in the session the key was
 -- pressed in and ask the app to show the one they pick
 
 -- The session's tabs, in order
@@ -96,13 +103,6 @@ local function current_tab(tabs, block_id)
       end
     end
   end
-end
-
-local function show_tab(ctx, tab)
-  rex.client.queue("session.select", {
-    session_id = ctx.session_id,
-    window_id  = tab.window_id,
-  })
 end
 
 rex.action{
