@@ -156,6 +156,6 @@ rex.bind("ctrl+b>b", "last_tab")
 rex.bind("ctrl+b>n", "session_tab_step", { step = 1 })
 rex.bind("ctrl+b>p", "session_tab_step", { step = -1 })
 
-rex.bind("cmd+f1", "claude")
-rex.bind("cmd+f2", "codex")
+rex.bind("ctrl+b>f1", "claude")
+rex.bind("ctrl+b>f2", "codex")
 rex.bind("cmd+l", "clear")
