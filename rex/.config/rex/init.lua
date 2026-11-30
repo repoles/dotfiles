@@ -28,7 +28,10 @@ local function open_in_window(ctx, program)
   if err ~= nil then error(err, 0) end
 
   -- The server makes the new window active, but the app keeps
-  -- its own selected tab, so ask the app to show it
+  -- its own selected tab, so ask the app to show it. The app
+  -- ignores a window it hasn't heard of yet, and no event says
+  -- when it has, so give it a moment first
+  rex.exec({ "sleep", "0.2" })
   rex.client.queue("session.select", {
     session_id = ctx.session_id,
     window_id  = win.window_id,
