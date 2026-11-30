@@ -1,6 +1,6 @@
--- Open a new window running a program in the focused pane's
--- directory, like `rex window new --cwd $PWD -- program`
-local function open_in_window(ctx, program)
+-- Open a new window running a program and its arguments in the
+-- focused pane's directory, like `rex window new --cwd $PWD -- argv`
+local function open_in_window(ctx, argv)
   local cwd
   if ctx.block_id ~= nil then
     local p = rex.block.call("com.superlogical.terminal", "process", { block_id = ctx.block_id })
@@ -16,8 +16,11 @@ local function open_in_window(ctx, program)
   local command = {
     "/bin/sh", "-c",
     'PATH="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims:$PATH" exec "$@"',
-    "sh", program,
+    "sh",
   }
+  for _, arg in ipairs(argv) do
+    table.insert(command, arg)
+  end
 
   local win, err = rex.session.new_window{
     layout = rex.layout.block{
@@ -41,13 +44,16 @@ end
 rex.action{
   name  = "claude",
   title = "Open Claude Code",
-  run   = function(ctx, args) open_in_window(ctx, "claude") end,
+  run   = function(ctx, args) open_in_window(ctx, { "claude" }) end,
 }
 
+-- Codex's shared background server keeps the environment of the
+-- terminal that started it, so its commands and hooks would see
+-- that terminal's REX_BLOCK and PATH, not this window's
 rex.action{
   name  = "codex",
   title = "Open Codex",
-  run   = function(ctx, args) open_in_window(ctx, "codex") end,
+  run   = function(ctx, args) open_in_window(ctx, { "codex", "--no-daemon" }) end,
 }
 
 -- Rex's clear leaves a screen of blank lines behind, and a
