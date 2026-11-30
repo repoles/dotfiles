@@ -12,10 +12,16 @@ local function open_in_window(ctx, argv)
   -- The command runs in fish's login environment, which doesn't
   -- activate mise, so put mise's shims first, as start-agent.sh
   -- does in tmux: they pick each project's version from the
-  -- directory a command runs in
+  -- directory a command runs in.
+  --
+  -- The program runs under tmux's wait-before-close.sh, so the
+  -- window stays a few seconds after it exits, long enough to
+  -- read what the agent prints at the end. This ties the rex
+  -- package to the tmux one, which is always stowed with it
   local command = {
     "/bin/sh", "-c",
-    'PATH="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims:$PATH" exec "$@"',
+    'PATH="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims:$PATH" ' ..
+      'exec "${XDG_CONFIG_HOME:-$HOME/.config}/tmux/scripts/wait-before-close.sh" "$@"',
     "sh",
   }
   for _, arg in ipairs(argv) do
