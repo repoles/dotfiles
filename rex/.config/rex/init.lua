@@ -8,10 +8,13 @@ local function show_tab(ctx, tab)
   })
 end
 
--- Open a new tab running an agent and its arguments in the focused
--- pane's directory, with mise's shims on PATH, kept open a few
--- seconds after it exits
-local function open_agent(ctx, argv)
+-- The script that starts an agent in its window, with mise's shims
+-- on PATH, and keeps the window open a few seconds after it exits
+local start_agent = (os.getenv("XDG_CONFIG_HOME") or os.getenv("HOME") .. "/.config") ..
+  "/rex/scripts/start-agent.sh"
+
+-- Open a new tab running an agent in the focused pane's directory
+local function open_agent(ctx, agent)
   local cwd
   if ctx.block_id ~= nil then
     local p = rex.block.call("com.superlogical.terminal", "process", { block_id = ctx.block_id })
@@ -20,29 +23,10 @@ local function open_agent(ctx, argv)
     end
   end
 
-  -- The command runs in fish's login environment, which doesn't
-  -- activate mise, so put mise's shims first, as start-agent.sh
-  -- does in tmux: they pick each project's version from the
-  -- directory a command runs in.
-  --
-  -- The program runs under tmux's wait-before-close.sh, so the
-  -- window stays a few seconds after it exits, long enough to
-  -- read what the agent prints at the end. This ties the rex
-  -- package to the tmux one, which is always stowed with it
-  local command = {
-    "/bin/sh", "-c",
-    'PATH="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims:$PATH" ' ..
-      'exec "${XDG_CONFIG_HOME:-$HOME/.config}/tmux/scripts/wait-before-close.sh" "$@"',
-    "sh",
-  }
-  for _, arg in ipairs(argv) do
-    table.insert(command, arg)
-  end
-
   local win, err = rex.session.new_window{
     layout = rex.layout.block{
       flavor  = "com.superlogical.terminal.shell",
-      options = { command = command, cwd = cwd },
+      options = { command = { start_agent, agent }, cwd = cwd },
     },
   }
   if err ~= nil then error(err, 0) end
@@ -56,16 +40,13 @@ end
 rex.action{
   name  = "claude",
   title = "Open Claude Code",
-  run   = function(ctx, args) open_agent(ctx, { "claude" }) end,
+  run   = function(ctx, args) open_agent(ctx, "claude") end,
 }
 
--- Codex's shared background server keeps the environment of the
--- terminal that started it, so its commands and hooks would see
--- that terminal's REX_BLOCK and PATH, not this window's
 rex.action{
   name  = "codex",
   title = "Open Codex",
-  run   = function(ctx, args) open_agent(ctx, { "codex", "--no-daemon" }) end,
+  run   = function(ctx, args) open_agent(ctx, "codex") end,
 }
 
 -- Rex's clear leaves a screen of blank lines behind, and a
