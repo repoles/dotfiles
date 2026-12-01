@@ -215,8 +215,9 @@ local function tab_title(tab, session_id)
 end
 
 -- Pick a tab of this session from a list in the command palette.
--- Each tab is shown by its title over its number and the program
--- running in its focused pane, with its status at the end
+-- Each tab is shown by its number and the program running in its
+-- focused pane over its title, as rat shows a session by its number
+-- and name over its tab's title, with its status at the end
 rex.action{
   name  = "choose_tab",
   title = "Choose Tab in This Session…",
@@ -235,9 +236,9 @@ rex.action{
       end
       items[i] = {
         id       = tab.window_id,
-        title    = title,
-        subtitle = i .. ": " .. (program or "?") .. (i == current and "•" or "") ..
+        title    = i .. ": " .. (program or "?") .. (i == current and "•" or "") ..
           (panes > 1 and " +" .. (panes - 1) or ""),
+        subtitle = title,
         detail   = tab_status(tab, ctx.session_id),
       }
     end
