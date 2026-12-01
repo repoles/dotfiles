@@ -154,7 +154,9 @@ rex.action{
 
 -- What the programs in a tab's panes say they are doing, through the
 -- Program Status Protocol, as a short label. The most urgent status
--- of any pane wins, and idle or no status gives nil
+-- of any pane wins, and idle or no status gives nil. Its session is
+-- needed for a tab of another session, as blocks are looked up in the
+-- session the action runs in
 local urgency = { working = 1, done = 2, error = 3, blocked = 4 }
 local blocked_labels = {
   permission = "needs permission",
@@ -162,11 +164,13 @@ local blocked_labels = {
   auth       = "needs login",
 }
 
-local function tab_status(tab)
+local function tab_status(tab, session_id)
   local top
   for _, layer in ipairs(tab.layers or {}) do
     for _, block in ipairs(layer.blocks or {}) do
-      local s = rex.block.call(terminal, "program_status", { block_id = block.block_id })
+      local s = rex.block.call(terminal, "program_status", {
+        block_id = block.block_id, session_id = session_id,
+      })
       for _, r in ipairs(s and s.records or {}) do
         if urgency[r.state] ~= nil and (top == nil or urgency[r.state] > urgency[top.state]) then
           top = r
@@ -183,10 +187,36 @@ local function tab_status(tab)
   return top.state
 end
 
+-- A tab's title, the name it was given or else its focused pane's
+-- title, as the app shows it, and the program running in that pane.
+-- Its session is needed as in tab_status
+local function tab_title(tab, session_id)
+  local program, title = nil, tab.name
+  local block_id = tab.focused_block_id
+  if block_id ~= nil then
+    local p = rex.block.call(terminal, "process", {
+      block_id = block_id, session_id = session_id,
+    })
+    if p ~= nil and p.foreground ~= nil then
+      local f = p.foreground
+      -- The script an interpreter runs, or else the path the program
+      -- was started by, as Claude's binary is named after its version
+      local path = f.script or f.invoked_path or f.path
+      program = (path and path:match("[^/]+$")) or f.name
+    end
+    if title == nil then
+      local t = rex.block.call(terminal, "title", {
+        block_id = block_id, session_id = session_id,
+      })
+      if t ~= nil then title = t.title end
+    end
+  end
+  return title or tab.label, program
+end
+
 -- Pick a tab of this session from a list in the command palette.
--- Each tab is shown by the name it was given or else its focused
--- pane's title, as the app shows it, over its number and the program
--- running in that pane, with its status at the end
+-- Each tab is shown by its title over its number and the program
+-- running in its focused pane, with its status at the end
 rex.action{
   name  = "choose_tab",
   title = "Choose Tab in This Session…",
@@ -196,22 +226,7 @@ rex.action{
 
     local items = {}
     for i, tab in ipairs(tabs) do
-      local program, title = nil, tab.name
-      local block_id = tab.focused_block_id
-      if block_id ~= nil then
-        local p = rex.block.call(terminal, "process", { block_id = block_id })
-        if p ~= nil and p.foreground ~= nil then
-          local f = p.foreground
-          -- The script an interpreter runs, or else the path the program
-          -- was started by, as Claude's binary is named after its version
-          local path = f.script or f.invoked_path or f.path
-          program = (path and path:match("[^/]+$")) or f.name
-        end
-        if title == nil then
-          local t = rex.block.call(terminal, "title", { block_id = block_id })
-          if t ~= nil then title = t.title end
-        end
-      end
+      local title, program = tab_title(tab, ctx.session_id)
       -- The tab's number and program, with a dot on the current tab and
       -- the count of its other panes, which the title doesn't show
       local panes = 0
@@ -220,10 +235,10 @@ rex.action{
       end
       items[i] = {
         id       = tab.window_id,
-        title    = title or tab.label,
+        title    = title,
         subtitle = i .. ": " .. (program or "?") .. (i == current and "•" or "") ..
           (panes > 1 and " +" .. (panes - 1) or ""),
-        detail   = tab_status(tab),
+        detail   = tab_status(tab, ctx.session_id),
       }
     end
 
@@ -235,6 +250,80 @@ rex.action{
       items       = items,
     }
     if id ~= nil then show_tab(ctx, { window_id = id }) end
+  end,
+}
+
+-- Pick a session from a list, or type a name to go to the session
+-- with that name or create one in the directory zoxide ranks highest
+-- for it, as the rat fish function does, for tabs running a program
+-- instead of a shell. Each session is shown by its number and name,
+-- with a dot on this session, over the title of its current tab, as
+-- choose_tab shows it, and the status of that tab at the end
+rex.action{
+  name  = "rat",
+  title = "Go to Session or Create One with zoxide…",
+  run   = function(ctx, args)
+    local list, err = rex.call("session.list")
+    if err ~= nil then error(err, 0) end
+
+    local items = {}
+    for i, s in ipairs(list.sessions or {}) do
+      local view = rex.session.view{ session_id = s.session_id }
+      local tab
+      for _, w in ipairs(view and view.windows or {}) do
+        if w.window_id == view.active_window_id then tab = w end
+      end
+      items[i] = {
+        id       = s.session_id,
+        title    = i .. ": " .. s.label .. (s.session_id == ctx.session_id and "•" or ""),
+        subtitle = tab and tab_title(tab, s.session_id) or s.label,
+        detail   = tab and tab_status(tab, s.session_id),
+      }
+    end
+
+    local id = rex.ui.pick{
+      title       = "Session",
+      placeholder = "Filter or create...",
+      items       = items,
+      allow_other = true,
+      confirm     = "Switch or create",
+    }
+    if id == nil then return end
+
+    -- A typed name that is a session's label goes to that session
+    local name
+    if type(id) == "table" then
+      name, id = id.text, nil
+      if name == "" then return end
+      for _, s in ipairs(list.sessions or {}) do
+        if s.label == name then id = s.session_id end
+      end
+    end
+
+    if id == nil then
+      -- The server's PATH, from launchd, leaves out Homebrew
+      local z, err = rex.exec({ "/opt/homebrew/bin/zoxide", "query", name })
+      if err ~= nil then error(err, 0) end
+      if not z.ok then error("zoxide found no directory for " .. name, 0) end
+
+      local new, err = rex.call("session.create", {
+        label = name,
+        initial_windows = { {
+          layout = rex.layout.block{
+            flavor  = "com.superlogical.terminal.shell",
+            options = { cwd = z.stdout:gsub("\n$", "") },
+          },
+        } },
+      })
+      if err ~= nil then error(err, 0) end
+      id = new.session_id
+
+      -- The app ignores a session it hasn't heard of yet, as
+      -- with a new window in open_agent, so give it a moment
+      rex.exec({ "sleep", "0.2" })
+    end
+
+    rex.client.queue("session.select", { session_id = id })
   end,
 }
 
@@ -255,6 +344,7 @@ rex.bind("ctrl+b>shift+s", "session.switch")
 rex.bind("ctrl+b>s", "last_session")
 rex.bind("cmd+shift+k", "last_session")
 rex.bind("ctrl+b>shift+a", "client.sidebar.activity.toggle")
+rex.bind("cmd+o", "rat")
 
 rex.bind("ctrl+b>f1", "claude")
 rex.bind("ctrl+b>f2", "codex")
