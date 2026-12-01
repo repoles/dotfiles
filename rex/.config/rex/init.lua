@@ -326,27 +326,42 @@ rex.action{
   end,
 }
 
-for i = 1, 9 do
-  rex.bind("ctrl+b>" .. i, "session_tab", { index = i })
-end
-rex.bind("ctrl+b>shift+w", "choose_tab")
-rex.bind("cmd+j", "choose_tab")
-rex.bind("ctrl+b>w", "last_tab")
-rex.bind("ctrl+b>b", "last_tab")
-rex.bind("cmd+shift+j", "last_tab")
-rex.bind("ctrl+b>n", "session_tab_step", { step = 1 })
-rex.bind("ctrl+b>p", "session_tab_step", { step = -1 })
+-- Keys
 
--- The app's session picker and its sidebar of
--- what agents and other programs are doing
-rex.bind("ctrl+b>shift+s", "session.switch")
-rex.bind("ctrl+b>s", "last_session")
-rex.bind("cmd+shift+k", "last_session")
-rex.bind("ctrl+b>shift+a", "client.sidebar.activity.toggle")
-rex.bind("cmd+o", "rat")
-
-rex.bind("ctrl+b>f1", "claude")
-rex.bind("ctrl+b>f2", "codex")
 rex.bind("cmd+f1", "claude")
 rex.bind("cmd+f2", "codex")
 rex.bind("cmd+l", "clear")
+rex.bind("cmd+j", "choose_tab")
+rex.bind("cmd+shift+j", "last_tab")
+rex.bind("cmd+o", "rat")
+rex.bind("cmd+shift+k", "last_session")
+
+-- Keys after ctrl+b, as they were in tmux
+rex.bind("ctrl+b>c", "client.tab.new")
+rex.bind("ctrl+b>f1", "claude")
+rex.bind("ctrl+b>f2", "codex")
+rex.bind("ctrl+b>shift+\\", "pane.split.right") -- prefix+|
+rex.bind("ctrl+b>-", "pane.split.down")
+rex.bind("ctrl+b>z", "pane.zoom")
+rex.bind("ctrl+b>[", "pane.copy_mode.enter")
+rex.bind("ctrl+b>,", "client.tab.rename")
+rex.bind("ctrl+b>shift+4", "session.rename") -- prefix+$
+for i = 1, 9 do
+  rex.bind("ctrl+b>" .. i, "session_tab", { index = i })
+end
+rex.bind("ctrl+b>n", "session_tab_step", { step = 1 })
+rex.bind("ctrl+b>p", "session_tab_step", { step = -1 })
+rex.bind("ctrl+b>b", "last_tab")
+rex.bind("ctrl+b>shift+w", "choose_tab")
+rex.bind("ctrl+b>s", "last_session")
+rex.bind("ctrl+b>shift+s", "rat")
+
+-- Move between panes with shift and an arrow, without
+-- the prefix, as tmux did. Programs no longer get these keys
+rex.bind("shift+left", "pane.focus.left")
+rex.bind("shift+right", "pane.focus.right")
+rex.bind("shift+up", "pane.focus.up")
+rex.bind("shift+down", "pane.focus.down")
+
+-- The app's sidebar of what agents and other programs are doing
+rex.bind("ctrl+b>shift+a", "client.sidebar.activity.toggle")
