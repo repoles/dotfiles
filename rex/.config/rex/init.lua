@@ -1,3 +1,7 @@
+-- The block type of Rex's terminal panes, whose methods give a
+-- pane's process, title and program status
+local terminal = "com.superlogical.terminal"
+
 -- Ask the app to show a tab of the session. The server makes a
 -- window active when told to, but the app keeps its own selected
 -- tab, so it has to be asked as well
@@ -17,7 +21,7 @@ local start_agent = (os.getenv("XDG_CONFIG_HOME") or os.getenv("HOME") .. "/.con
 local function open_agent(ctx, agent)
   local cwd
   if ctx.block_id ~= nil then
-    local p = rex.block.call("com.superlogical.terminal", "process", { block_id = ctx.block_id })
+    local p = rex.block.call(terminal, "process", { block_id = ctx.block_id })
     if p ~= nil and p.foreground ~= nil then
       cwd = p.foreground.cwd
     end
@@ -55,7 +59,6 @@ rex.action{
   name  = "clear",
   title = "Clear Screen and Scrollback",
   run   = function(ctx, args)
-    local terminal = "com.superlogical.terminal"
     rex.block.call(terminal, "clear", {})
     rex.exec({ "sleep", "0.2" })
     rex.block.call(terminal, "clear", {})
@@ -68,11 +71,11 @@ rex.action{
 -- session. These look the tabs up in the session the key was
 -- pressed in and ask the app to show the one they pick
 
--- The session's tabs, in order
+-- The session's tabs, in order, and the session's name
 local function session_tabs(ctx)
   local view, err = rex.session.view{ session_id = ctx.session_id }
   if err ~= nil then error(err, 0) end
-  return view.windows or {}
+  return view.windows or {}, view.label
 end
 
 -- The position of the tab holding the pane the key was pressed in
@@ -130,9 +133,98 @@ rex.action{
   end,
 }
 
+-- What the programs in a tab's panes say they are doing, through the
+-- Program Status Protocol, as a short label. The most urgent status
+-- of any pane wins, and idle or no status gives nil
+local urgency = { working = 1, done = 2, error = 3, blocked = 4 }
+local blocked_labels = {
+  permission = "needs permission",
+  question   = "needs answer",
+  auth       = "needs login",
+}
+
+local function tab_status(tab)
+  local top
+  for _, layer in ipairs(tab.layers or {}) do
+    for _, block in ipairs(layer.blocks or {}) do
+      local s = rex.block.call(terminal, "program_status", { block_id = block.block_id })
+      for _, r in ipairs(s and s.records or {}) do
+        if urgency[r.state] ~= nil and (top == nil or urgency[r.state] > urgency[top.state]) then
+          top = r
+        end
+      end
+    end
+  end
+
+  if top == nil then return nil end
+  if top.state == "blocked" then return blocked_labels[top.kind] or "blocked" end
+  if top.state == "working" and top.progress ~= nil then
+    return "working " .. top.progress .. "%"
+  end
+  return top.state
+end
+
+-- Pick a tab of this session from a list in the command palette,
+-- like tmux's choose-window. Each tab is shown by the name it was
+-- given or else its focused pane's title, as the app shows it, over
+-- its number and the program running in that pane, with its status
+-- at the end
+rex.action{
+  name  = "choose_tab",
+  title = "Choose Tab in This Session…",
+  run   = function(ctx, args)
+    local tabs, session = session_tabs(ctx)
+    local current = current_tab(tabs, ctx.block_id)
+
+    local items = {}
+    for i, tab in ipairs(tabs) do
+      local program, title = nil, tab.name
+      local block_id = tab.focused_block_id
+      if block_id ~= nil then
+        local p = rex.block.call(terminal, "process", { block_id = block_id })
+        if p ~= nil and p.foreground ~= nil then
+          local f = p.foreground
+          -- The script an interpreter runs, or else the path the program was
+          -- started by, as Claude's binary is named after its version
+          local path = f.script or f.invoked_path or f.path
+          program = (path and path:match("[^/]+$")) or f.name
+        end
+        if title == nil then
+          local t = rex.block.call(terminal, "title", { block_id = block_id })
+          if t ~= nil then title = t.title end
+        end
+      end
+      -- The tab's number and program, with a dot on the current tab and
+      -- the count of its other panes, which the title doesn't show
+      local panes = 0
+      for _, layer in ipairs(tab.layers or {}) do
+        panes = panes + #(layer.blocks or {})
+      end
+      items[i] = {
+        id       = tab.window_id,
+        title    = title or tab.label,
+        subtitle = i .. ": " .. (program or "?") .. (i == current and "•" or "") ..
+          (panes > 1 and " +" .. (panes - 1) or ""),
+        detail   = tab_status(tab),
+      }
+    end
+
+    -- The id is the tab's window, not its position, as tabs can close
+    -- or move while the list is open
+    local id = rex.ui.pick{
+      title       = session,
+      placeholder = "Filter tabs",
+      items       = items,
+    }
+    if id ~= nil then show_tab(ctx, { window_id = id }) end
+  end,
+}
+
 for i = 1, 9 do
   rex.bind("ctrl+b>" .. i, "session_tab", { index = i })
 end
+rex.bind("ctrl+b>shift+w", "choose_tab")
+rex.bind("cmd+j", "choose_tab")
 rex.bind("ctrl+b>b", "last_tab")
 rex.bind("ctrl+b>n", "session_tab_step", { step = 1 })
 rex.bind("ctrl+b>p", "session_tab_step", { step = -1 })
