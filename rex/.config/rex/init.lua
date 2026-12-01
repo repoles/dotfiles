@@ -258,4 +258,6 @@ rex.bind("ctrl+b>shift+a", "client.sidebar.activity.toggle")
 
 rex.bind("ctrl+b>f1", "claude")
 rex.bind("ctrl+b>f2", "codex")
+rex.bind("cmd+f1", "claude")
+rex.bind("cmd+f2", "codex")
 rex.bind("cmd+l", "clear")
