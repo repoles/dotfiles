@@ -2,74 +2,12 @@
 -- give a pane's process, title and program status
 local terminal = "com.superlogical.terminal"
 
--- Ask the app to show a tab of the session. The server makes a
--- window active when told to, but the app keeps its own selected
--- tab, so it has to be asked as well
-local function show_tab(ctx, tab)
-  rex.client.queue("session.select", {
-    session_id = ctx.session_id,
-    window_id  = tab.window_id,
-  })
+-- Ask the app to show a session, on the given tab or its current one.
+-- The server makes a window active when told to, but the app keeps
+-- its own selected tab, so it has to be asked as well
+local function show(session_id, window_id)
+  rex.client.queue("session.select", { session_id = session_id, window_id = window_id })
 end
-
--- The script that starts an agent in its window, with mise's shims
--- on PATH, and keeps the window open a few seconds after it exits
-local start_agent = (os.getenv("XDG_CONFIG_HOME") or os.getenv("HOME") .. "/.config") ..
-  "/rex/scripts/start-agent.sh"
-
--- Open a new tab running an agent in the focused pane's directory
-local function open_agent(ctx, agent)
-  local cwd
-  if ctx.block_id ~= nil then
-    local p = rex.block.call(terminal, "process", { block_id = ctx.block_id })
-    if p ~= nil and p.foreground ~= nil then
-      cwd = p.foreground.cwd
-    end
-  end
-
-  local win, err = rex.session.new_window{
-    layout = rex.layout.block{
-      flavor  = "com.superlogical.terminal.shell",
-      options = { command = { start_agent, agent }, cwd = cwd },
-    },
-  }
-  if err ~= nil then error(err, 0) end
-
-  -- The app ignores a window it hasn't heard of yet, and no event
-  -- says when it has, so give it a moment first
-  rex.exec({ "sleep", "0.2" })
-  show_tab(ctx, win)
-end
-
-rex.action{
-  name  = "claude",
-  title = "Open Claude Code",
-  run   = function(ctx, args) open_agent(ctx, "claude") end,
-}
-
-rex.action{
-  name  = "codex",
-  title = "Open Codex",
-  run   = function(ctx, args) open_agent(ctx, "codex") end,
-}
-
--- Rex's clear leaves a screen of blank lines behind, and a
--- second clear removes them, but only after a short pause
-rex.action{
-  name  = "clear",
-  title = "Clear Screen and Scrollback",
-  run   = function(ctx, args)
-    rex.block.call(terminal, "clear", {})
-    rex.exec({ "sleep", "0.2" })
-    rex.block.call(terminal, "clear", {})
-  end,
-}
-
--- Keys that move between the tabs of one session. Rex's own
--- client.tab.* actions count the tabs of every session in turn, so
--- ctrl+tab on a session's last tab jumps to the next session. These
--- look the tabs up in the session the key was pressed in and ask the
--- app to show the one they pick
 
 -- The session's tabs, in order, and the session's name
 local function session_tabs(ctx)
@@ -78,7 +16,9 @@ local function session_tabs(ctx)
   return view.windows or {}, view.label
 end
 
--- The position of the tab holding the pane the key was pressed in
+-- The position of the tab holding the pane the action targets, which
+-- for a key is the focused pane, but with rex do -b can be any pane,
+-- in any layer of its tab
 local function current_tab(tabs, block_id)
   for i, tab in ipairs(tabs) do
     for _, layer in ipairs(tab.layers or {}) do
@@ -89,74 +29,12 @@ local function current_tab(tabs, block_id)
   end
 end
 
-rex.action{
-  name  = "session_tab",
-  title = "Go to Tab in This Session",
-  args  = { index = "integer" },
-  run   = function(ctx, args)
-    local tab = session_tabs(ctx)[args.index]
-    if tab ~= nil then show_tab(ctx, tab) end
-  end,
-}
-
--- Step to the next (step = 1) or previous (step = -1)
--- tab, going around from the last tab to the first
-rex.action{
-  name  = "session_tab_step",
-  title = "Go to Next or Previous Tab in This Session",
-  args  = { step = "integer" },
-  run   = function(ctx, args)
-    local tabs = session_tabs(ctx)
-    local i = current_tab(tabs, ctx.block_id)
-    if i == nil then return end
-    show_tab(ctx, tabs[(i - 1 + args.step) % #tabs + 1])
-  end,
-}
-
--- Go back to the tab focus was in before this one, in this session.
--- The server records each tab the app shows, and a second press
--- comes back, as going back makes the tab left behind the newest
--- one in that history
-rex.action{
-  name  = "last_tab",
-  title = "Go to Last Tab in This Session",
-  run   = function(ctx, args)
-    local tabs = session_tabs(ctx)
-    local i = current_tab(tabs, ctx.block_id)
-    if i == nil then return end
-    local back, err = rex.call("focus_history.reverse", {
-      session_id    = ctx.session_id,
-      not_window_id = tabs[i].window_id,
-    })
-    if err ~= nil then error(err, 0) end
-    if back.reversed then show_tab(ctx, back) end
-  end,
-}
-
--- Go back to the session focus was in before
--- this one, landing on the tab it was in there
-rex.action{
-  name  = "last_session",
-  title = "Go to Last Session",
-  run   = function(ctx, args)
-    local back, err = rex.call("focus_history.reverse", {
-      not_session_id = ctx.session_id,
-    })
-    if err ~= nil then error(err, 0) end
-    if back.reversed then
-      rex.client.queue("session.select", {
-        session_id = back.session_id,
-        window_id  = back.window_id,
-      })
-    end
-  end,
-}
+-- Rex looks a block up in the session the action runs in, so these
+-- take the session_id of the tab, which may be another session's
 
 -- What the programs in a tab's panes say they are doing, through the
 -- Program Status Protocol, as a short label. The most urgent status
--- of any pane wins, and idle or no status gives nil. Its session is
--- needed for a tab of another session, as blocks are looked up in the
--- session the action runs in
+-- of any pane wins, and idle or no status gives nil
 local urgency = { working = 1, done = 2, error = 3, blocked = 4 }
 local blocked_labels = {
   permission = "needs permission",
@@ -188,8 +66,7 @@ local function tab_status(tab, session_id)
 end
 
 -- A tab's title, the name it was given or else its focused pane's
--- title, as the app shows it, and the program running in that pane.
--- Its session is needed as in tab_status
+-- title, as the app shows it, and the program running in that pane
 local function tab_title(tab, session_id)
   local program, title = nil, tab.name
   local block_id = tab.focused_block_id
@@ -214,10 +91,114 @@ local function tab_title(tab, session_id)
   return title or tab.label, program
 end
 
--- Pick a tab of this session from a list in the command palette.
--- Each tab is shown by its number and the program running in its
--- focused pane over its title, as rat shows a session by its number
--- and name over its tab's title, with its status at the end
+-- Agents and the screen
+
+-- The script that starts an agent in its window, with mise's shims
+-- on PATH, and keeps the window open a few seconds after it exits
+local start_agent = (os.getenv("XDG_CONFIG_HOME") or os.getenv("HOME") .. "/.config") ..
+  "/rex/scripts/start-agent.sh"
+
+-- Open a new tab running an agent in the focused pane's directory
+local function open_agent(ctx, agent)
+  local cwd
+  if ctx.block_id ~= nil then
+    local p = rex.block.call(terminal, "process", { block_id = ctx.block_id })
+    if p ~= nil and p.foreground ~= nil then
+      cwd = p.foreground.cwd
+    end
+  end
+
+  local win, err = rex.session.new_window{
+    layout = rex.layout.block{
+      flavor  = "com.superlogical.terminal.shell",
+      options = { command = { start_agent, agent }, cwd = cwd },
+    },
+  }
+  if err ~= nil then error(err, 0) end
+
+  -- The app ignores a window it hasn't heard of yet, and no event
+  -- says when it has, so give it a moment first
+  rex.exec({ "sleep", "0.2" })
+  show(ctx.session_id, win.window_id)
+end
+
+rex.action{
+  name  = "claude",
+  title = "Open Claude",
+  run   = function(ctx, args) open_agent(ctx, "claude") end,
+}
+
+rex.action{
+  name  = "codex",
+  title = "Open Codex",
+  run   = function(ctx, args) open_agent(ctx, "codex") end,
+}
+
+-- Rex's clear leaves a screen of blank lines behind, and a
+-- second clear removes them, but only after a short pause
+rex.action{
+  name  = "clear",
+  title = "Clear Screen and Scrollback",
+  run   = function(ctx, args)
+    rex.block.call(terminal, "clear", { block_id = ctx.block_id })
+    rex.exec({ "sleep", "0.2" })
+    rex.block.call(terminal, "clear", { block_id = ctx.block_id })
+  end,
+}
+
+-- Tabs. Rex's own client.tab.* actions count the tabs of every
+-- session in turn, so ctrl+tab on a session's last tab jumps to the
+-- next session. These look the tabs up in the session the key was
+-- pressed in and ask the app to show the one they pick
+
+rex.action{
+  name  = "session_tab",
+  title = "Go to Tab in This Session",
+  args  = { index = "integer" },
+  run   = function(ctx, args)
+    local tab = session_tabs(ctx)[args.index]
+    if tab ~= nil then show(ctx.session_id, tab.window_id) end
+  end,
+}
+
+-- Step to the next (step = 1) or previous (step = -1)
+-- tab, going around from the last tab to the first
+rex.action{
+  name  = "session_tab_step",
+  title = "Go to Next or Previous Tab in This Session",
+  args  = { step = "integer" },
+  run   = function(ctx, args)
+    local tabs = session_tabs(ctx)
+    local i = current_tab(tabs, ctx.block_id)
+    if i == nil then return end
+    show(ctx.session_id, tabs[(i - 1 + args.step) % #tabs + 1].window_id)
+  end,
+}
+
+-- Go back to the tab focus was in before this one, in this session.
+-- The server records each tab the app shows, and a second press
+-- comes back, as going back makes the tab left behind the newest
+-- one in that history
+rex.action{
+  name  = "last_tab",
+  title = "Go to Last Tab in This Session",
+  run   = function(ctx, args)
+    local tabs = session_tabs(ctx)
+    local i = current_tab(tabs, ctx.block_id)
+    if i == nil then return end
+    local back, err = rex.call("focus_history.reverse", {
+      session_id    = ctx.session_id,
+      not_window_id = tabs[i].window_id,
+    })
+    if err ~= nil then error(err, 0) end
+    if back.reversed then show(ctx.session_id, back.window_id) end
+  end,
+}
+
+-- Pick a tab of this session in the command palette. Each item shows
+-- the tab's number and the program in its focused pane, with a dot on
+-- the current tab and +N for its other panes, its title below, and
+-- its status on the right
 rex.action{
   name  = "choose_tab",
   title = "Choose Tab in This Session…",
@@ -228,8 +209,6 @@ rex.action{
     local items = {}
     for i, tab in ipairs(tabs) do
       local title, program = tab_title(tab, ctx.session_id)
-      -- The tab's number and program, with a dot on the current tab and
-      -- the count of its other panes, which the title doesn't show
       local panes = 0
       for _, layer in ipairs(tab.layers or {}) do
         panes = panes + #(layer.blocks or {})
@@ -247,19 +226,60 @@ rex.action{
     -- as tabs can close or move while the list is open
     local id = rex.ui.pick{
       title       = session,
-      placeholder = "Filter tabs",
+      placeholder = "Filter tabs…",
       items       = items,
     }
-    if id ~= nil then show_tab(ctx, { window_id = id }) end
+    if id ~= nil then show(ctx.session_id, id) end
   end,
 }
 
--- Pick a session from a list, or type a name to go to the session
--- with that name or create one in the directory zoxide ranks highest
--- for it, as the rat fish function does, for tabs running a program
--- instead of a shell. Each session is shown by its number and name,
--- with a dot on this session, over the title of its current tab, as
--- choose_tab shows it, and the status of that tab at the end
+-- Sessions
+
+-- Go back to the session focus was in before
+-- this one, landing on the tab it was in there
+rex.action{
+  name  = "last_session",
+  title = "Go to Last Session",
+  run   = function(ctx, args)
+    local back, err = rex.call("focus_history.reverse", {
+      not_session_id = ctx.session_id,
+    })
+    if err ~= nil then error(err, 0) end
+    if back.reversed then show(back.session_id, back.window_id) end
+  end,
+}
+
+-- Create a session with this name in the directory
+-- zoxide ranks highest for it, and give its id
+local function create_session(name)
+  -- The server's PATH, from launchd, leaves out Homebrew
+  local z, err = rex.exec({ "/opt/homebrew/bin/zoxide", "query", name })
+  if err ~= nil then error(err, 0) end
+  if not z.ok then error("zoxide found no directory for " .. name, 0) end
+
+  local new
+  new, err = rex.call("session.create", {
+    label = name,
+    initial_windows = { {
+      layout = rex.layout.block{
+        flavor  = "com.superlogical.terminal.shell",
+        options = { cwd = z.stdout:gsub("\n$", "") },
+      },
+    } },
+  })
+  if err ~= nil then error(err, 0) end
+
+  -- The app ignores a session it hasn't heard of yet, as
+  -- with a new window in open_agent, so give it a moment
+  rex.exec({ "sleep", "0.2" })
+  return new.session_id
+end
+
+-- Pick a session, or type a name: a session with that name is shown,
+-- or else one is created in the directory zoxide ranks highest for
+-- it, as the rat fish function does, but from any tab, not only a
+-- shell. Sessions are listed like the tabs in choose_tab, by their
+-- current tab
 rex.action{
   name  = "rat",
   title = "Go to Session or Create One with zoxide…",
@@ -284,7 +304,7 @@ rex.action{
 
     local id = rex.ui.pick{
       title       = "Session",
-      placeholder = "Filter or create...",
+      placeholder = "Filter or create…",
       items       = items,
       allow_other = true,
       confirm     = "Switch or create",
@@ -292,39 +312,17 @@ rex.action{
     if id == nil then return end
 
     -- A typed name that is a session's label goes to that session
-    local name
     if type(id) == "table" then
-      name, id = id.text, nil
+      local name = id.text
       if name == "" then return end
+      id = nil
       for _, s in ipairs(list.sessions or {}) do
         if s.label == name then id = s.session_id end
       end
+      if id == nil then id = create_session(name) end
     end
 
-    if id == nil then
-      -- The server's PATH, from launchd, leaves out Homebrew
-      local z, err = rex.exec({ "/opt/homebrew/bin/zoxide", "query", name })
-      if err ~= nil then error(err, 0) end
-      if not z.ok then error("zoxide found no directory for " .. name, 0) end
-
-      local new, err = rex.call("session.create", {
-        label = name,
-        initial_windows = { {
-          layout = rex.layout.block{
-            flavor  = "com.superlogical.terminal.shell",
-            options = { cwd = z.stdout:gsub("\n$", "") },
-          },
-        } },
-      })
-      if err ~= nil then error(err, 0) end
-      id = new.session_id
-
-      -- The app ignores a session it hasn't heard of yet, as
-      -- with a new window in open_agent, so give it a moment
-      rex.exec({ "sleep", "0.2" })
-    end
-
-    rex.client.queue("session.select", { session_id = id })
+    show(id)
   end,
 }
 
