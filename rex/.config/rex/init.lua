@@ -229,6 +229,11 @@ rex.bind("ctrl+b>b", "last_tab")
 rex.bind("ctrl+b>n", "session_tab_step", { step = 1 })
 rex.bind("ctrl+b>p", "session_tab_step", { step = -1 })
 
+-- The app's session picker and its sidebar of what agents and other
+-- programs are doing, on the keys tmux had them
+rex.bind("ctrl+b>shift+s", "session.switch")
+rex.bind("ctrl+b>shift+a", "client.sidebar.activity.toggle")
+
 rex.bind("ctrl+b>f1", "claude")
 rex.bind("ctrl+b>f2", "codex")
 rex.bind("cmd+l", "clear")
