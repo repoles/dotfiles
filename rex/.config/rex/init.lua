@@ -133,6 +133,25 @@ rex.action{
   end,
 }
 
+-- Go back to the session focus was in before this one, like tmux's
+-- switch-client -l, landing on the tab it was in there
+rex.action{
+  name  = "last_session",
+  title = "Go to Last Session",
+  run   = function(ctx, args)
+    local back, err = rex.call("focus_history.reverse", {
+      not_session_id = ctx.session_id,
+    })
+    if err ~= nil then error(err, 0) end
+    if back.reversed then
+      rex.client.queue("session.select", {
+        session_id = back.session_id,
+        window_id  = back.window_id,
+      })
+    end
+  end,
+}
+
 -- What the programs in a tab's panes say they are doing, through the
 -- Program Status Protocol, as a short label. The most urgent status
 -- of any pane wins, and idle or no status gives nil
@@ -225,13 +244,17 @@ for i = 1, 9 do
 end
 rex.bind("ctrl+b>shift+w", "choose_tab")
 rex.bind("cmd+j", "choose_tab")
+rex.bind("ctrl+b>w", "last_tab")
 rex.bind("ctrl+b>b", "last_tab")
+rex.bind("cmd+shift+j", "last_tab")
 rex.bind("ctrl+b>n", "session_tab_step", { step = 1 })
 rex.bind("ctrl+b>p", "session_tab_step", { step = -1 })
 
 -- The app's session picker and its sidebar of what agents and other
 -- programs are doing, on the keys tmux had them
 rex.bind("ctrl+b>shift+s", "session.switch")
+rex.bind("ctrl+b>s", "last_session")
+rex.bind("cmd+shift+k", "last_session")
 rex.bind("ctrl+b>shift+a", "client.sidebar.activity.toggle")
 
 rex.bind("ctrl+b>f1", "claude")
