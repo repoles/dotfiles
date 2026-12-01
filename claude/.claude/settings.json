@@ -5,7 +5,6 @@
     "sessionUrl": false
   },
   "permissions": {
-    "defaultMode": "default",
     "allow": [
       "Bash(zcat *)",
       "Bash(tmux capture-pane *)",
