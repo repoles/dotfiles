@@ -1,5 +1,5 @@
--- The block type of Rex's terminal panes, whose methods give a
--- pane's process, title and program status
+-- The block type of Rex's terminal panes, whose methods
+-- give a pane's process, title and program status
 local terminal = "com.superlogical.terminal"
 
 -- Ask the app to show a tab of the session. The server makes a
@@ -65,11 +65,11 @@ rex.action{
   end,
 }
 
--- Tab keys like tmux's prefix+N, prefix+n, prefix+p and prefix+b.
--- Rex's own client.tab.* actions count the tabs of every session in
--- turn, so ctrl+tab on a session's last tab jumps to the next
--- session. These look the tabs up in the session the key was
--- pressed in and ask the app to show the one they pick
+-- Keys that move between the tabs of one session. Rex's own
+-- client.tab.* actions count the tabs of every session in turn, so
+-- ctrl+tab on a session's last tab jumps to the next session. These
+-- look the tabs up in the session the key was pressed in and ask the
+-- app to show the one they pick
 
 -- The session's tabs, in order, and the session's name
 local function session_tabs(ctx)
@@ -99,8 +99,8 @@ rex.action{
   end,
 }
 
--- Step to the next (step = 1) or previous (step = -1) tab, going
--- around from the last tab to the first as tmux does
+-- Step to the next (step = 1) or previous (step = -1)
+-- tab, going around from the last tab to the first
 rex.action{
   name  = "session_tab_step",
   title = "Go to Next or Previous Tab in This Session",
@@ -113,10 +113,10 @@ rex.action{
   end,
 }
 
--- Go back to the tab focus was in before this one, in this session,
--- like tmux's last-window. The server records each tab the app
--- shows, and a second press comes back, as going back makes the
--- tab left behind the newest one in that history
+-- Go back to the tab focus was in before this one, in this session.
+-- The server records each tab the app shows, and a second press
+-- comes back, as going back makes the tab left behind the newest
+-- one in that history
 rex.action{
   name  = "last_tab",
   title = "Go to Last Tab in This Session",
@@ -133,8 +133,8 @@ rex.action{
   end,
 }
 
--- Go back to the session focus was in before this one, like tmux's
--- switch-client -l, landing on the tab it was in there
+-- Go back to the session focus was in before
+-- this one, landing on the tab it was in there
 rex.action{
   name  = "last_session",
   title = "Go to Last Session",
@@ -183,11 +183,10 @@ local function tab_status(tab)
   return top.state
 end
 
--- Pick a tab of this session from a list in the command palette,
--- like tmux's choose-window. Each tab is shown by the name it was
--- given or else its focused pane's title, as the app shows it, over
--- its number and the program running in that pane, with its status
--- at the end
+-- Pick a tab of this session from a list in the command palette.
+-- Each tab is shown by the name it was given or else its focused
+-- pane's title, as the app shows it, over its number and the program
+-- running in that pane, with its status at the end
 rex.action{
   name  = "choose_tab",
   title = "Choose Tab in This Session…",
@@ -203,8 +202,8 @@ rex.action{
         local p = rex.block.call(terminal, "process", { block_id = block_id })
         if p ~= nil and p.foreground ~= nil then
           local f = p.foreground
-          -- The script an interpreter runs, or else the path the program was
-          -- started by, as Claude's binary is named after its version
+          -- The script an interpreter runs, or else the path the program
+          -- was started by, as Claude's binary is named after its version
           local path = f.script or f.invoked_path or f.path
           program = (path and path:match("[^/]+$")) or f.name
         end
@@ -228,8 +227,8 @@ rex.action{
       }
     end
 
-    -- The id is the tab's window, not its position, as tabs can close
-    -- or move while the list is open
+    -- The id is the tab's window, not its position,
+    -- as tabs can close or move while the list is open
     local id = rex.ui.pick{
       title       = session,
       placeholder = "Filter tabs",
@@ -250,8 +249,8 @@ rex.bind("cmd+shift+j", "last_tab")
 rex.bind("ctrl+b>n", "session_tab_step", { step = 1 })
 rex.bind("ctrl+b>p", "session_tab_step", { step = -1 })
 
--- The app's session picker and its sidebar of what agents and other
--- programs are doing, on the keys tmux had them
+-- The app's session picker and its sidebar of
+-- what agents and other programs are doing
 rex.bind("ctrl+b>shift+s", "session.switch")
 rex.bind("ctrl+b>s", "last_session")
 rex.bind("cmd+shift+k", "last_session")
