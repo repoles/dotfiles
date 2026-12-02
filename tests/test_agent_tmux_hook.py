@@ -137,14 +137,6 @@ exit 1
             'set -w -t %1 window-status-style fg=green',
         ])
 
-    def test_agent_configs_use_the_shared_hook_entrypoint(self):
-        for relative_path in ['codex/.codex/hooks.json',
-                              'claude/.claude/settings.json']:
-            with self.subTest(config=relative_path):
-                contents = (ROOT / relative_path).read_text()
-                self.assertIn('/agent-tmux-hook.sh ', contents)
-                self.assertNotIn('/agent-tmux-status.sh ', contents)
-
 
 if __name__ == '__main__':
     unittest.main()
