@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""arq — query Arq 7's local backup index: which backups hold which file versions.
+
+    arq records                      # the backups Arq still keeps
+    arq versions ~/notes/todo.txt    # each distinct version of a file, and when it changed
+    arq find 'settings*.json'        # every path with a matching name, in any backup
+    arq ls ~/Code --at 2026-12-01    # a folder's contents in a given backup
+
+Arq has no API for this. The agent keeps an index of every backup in a SQLite cache
+(backupset.db), with the folder tree, the names and a keyed hash of each file's
+content. This script reads it read-only. File contents are not in the cache: restoring
+is done in Arq's window, from the backup this script points to.
+"""
+
+import argparse
+import datetime as dt
+import fnmatch
+import glob
+import hashlib
+import json
+import os
+import sqlite3
+import sys
+import unicodedata
+
+AGENT_DIR = "/Library/Application Support/ArqAgent"
+
+
+def nfc(text):
+    """An accented name can be written with precomposed (NFC) or decomposed (NFD) characters:
+    what is typed is usually NFC, what the Mac stores often NFD. Names are compared as NFC."""
+    return unicodedata.normalize("NFC", text)
+
+
+def die(message):
+    print(f"arq: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def when(epoch):
+    return dt.datetime.fromtimestamp(epoch).strftime("%Y-%m-%d %H:%M")
+
+
+def connect(path):
+    return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+
+
+class Index:
+    def __init__(self):
+        root = os.environ.get("ARQ_AGENT_DIR", AGENT_DIR)
+        server = connect(os.path.join(root, "server.db"))
+        plans = server.execute(
+            "SELECT json_extract(json, '$.planUUID'), json_extract(json, '$.backupFolderPlansByUUID') "
+            "FROM backup_plans WHERE active = 1").fetchall()
+        if len(plans) != 1:
+            die(f"expected one active backup plan in {root}/server.db, found {len(plans)}")
+        plan_uuid, folders = plans[0]
+        dbs = glob.glob(os.path.join(root, "cache.noindex", "backups", "*", plan_uuid, "backupset.db"))
+        if not dbs:
+            die(f"no backupset.db for plan {plan_uuid} under {root}/cache.noindex")
+        self.db = connect(dbs[0])
+        self.db.create_function("nfc", 1, nfc, deterministic=True)
+        # backup folder UUID -> the local folder it backs up, e.g. /Users/me
+        self.folders = {uuid: nfc(plan["localPath"]) for uuid, plan in json.loads(folders).items()}
+
+    # ---------- Records ----------
+
+    def records(self, folder=None):
+        sql = ("SELECT r.id, r.backup_folder_uuid, r.date_created, r.contained_files_count, "
+               "r.item_size, r.is_complete, t.referred_to_tree_id FROM backup_records r "
+               "JOIN backup_record_tree_refs t ON t.backup_record_id = r.id")
+        if folder:
+            return self.db.execute(sql + " WHERE r.backup_folder_uuid = ? ORDER BY r.date_created",
+                                   (folder,)).fetchall()
+        return self.db.execute(sql + " ORDER BY r.date_created").fetchall()
+
+    def locate(self, path):
+        """Map a local path to (backup folder UUID, path components below it)."""
+        path = nfc(os.path.realpath(os.path.expanduser(path)))
+        for uuid, root in self.folders.items():
+            if path == root or path.startswith(root.rstrip("/") + "/"):
+                rest = path[len(root):].strip("/")
+                return uuid, rest.split("/") if rest else []
+        die(f"{path} is not inside a backed-up folder ({', '.join(self.folders.values())})")
+
+    # ---------- Trees ----------
+
+    def subtree(self, tree, name):
+        row = self.db.execute(
+            "SELECT t.referred_to_tree_id FROM tree_tree_refs t JOIN names n ON n.id = t.name_id "
+            "WHERE t.referring_tree_id = ? AND nfc(n.name) = ?", (tree, name)).fetchone()
+        return row and row[0]
+
+    def walk(self, tree, parts):
+        for part in parts:
+            tree = tree and self.subtree(tree, part)
+        return tree
+
+    def chunks(self, tree, name):
+        """The content blobs of file `name` in `tree`, in order, as (identifier, stored length)."""
+        return self.db.execute(
+            "SELECT b.blob_identifier, b.length, r.blob_index FROM tree_packed_blob_refs r "
+            "JOIN names n ON n.id = r.name_id JOIN packed_blobs b ON b.id = r.referred_to_packed_blob_id "
+            "WHERE r.referring_tree_id = ?1 AND nfc(n.name) = ?2 "
+            "UNION ALL "
+            "SELECT b.blob_identifier, b.length, r.blob_index FROM tree_unpacked_blob_refs r "
+            "JOIN names n ON n.id = r.name_id JOIN unpacked_blobs b ON b.id = r.referred_to_unpacked_blob_id "
+            "WHERE r.referring_tree_id = ?1 AND nfc(n.name) = ?2 ORDER BY 3", (tree, name)).fetchall()
+
+    def entries(self, tree):
+        """Folders and files directly in `tree`: ({name}, {name: stored bytes})."""
+        dirs = {n for (n,) in self.db.execute(
+            "SELECT n.name FROM tree_tree_refs t JOIN names n ON n.id = t.name_id "
+            "WHERE t.referring_tree_id = ?", (tree,))}
+        files = {}
+        for table, blobs in (("tree_packed_blob_refs", "packed_blobs"),
+                             ("tree_unpacked_blob_refs", "unpacked_blobs")):
+            column = "referred_to_packed_blob_id" if blobs == "packed_blobs" else "referred_to_unpacked_blob_id"
+            for name, length in self.db.execute(
+                    f"SELECT n.name, b.length FROM {table} r JOIN names n ON n.id = r.name_id "
+                    f"JOIN {blobs} b ON b.id = r.{column} WHERE r.referring_tree_id = ?", (tree,)):
+                # "<name>/xattrs" and "<name>/acl" hold metadata, not files
+                if "/" not in name:
+                    files[name] = files.get(name, 0) + length
+        return dirs, files
+
+
+# ---------- Commands ----------
+
+def cmd_records(index, args):
+    rows = index.records()
+    if args.limit:
+        rows = rows[-args.limit:]
+    print(f"{'backup':16}  {'files':>8}  {'size':>9}  folder")
+    for _, folder, created, files, size, complete, _ in rows:
+        flag = "" if complete else "  (incomplete)"
+        print(f"{when(created):16}  {files or 0:>8}  {human(size or 0):>9}  {index.folders.get(folder, folder)}{flag}")
+
+
+def cmd_versions(index, args):
+    folder, parts = index.locate(args.path)
+    if not parts:
+        die("give a file, not the backed-up folder itself")
+    dirs, name = parts[:-1], parts[-1]
+    runs = []  # [content id or None, first seen, last seen, backups, stored bytes]
+    for _, _, created, _, _, _, root in index.records(folder):
+        tree = index.walk(root, dirs)
+        blobs = index.chunks(tree, name) if tree else []
+        content = hashlib.sha256("".join(b[0] for b in blobs).encode()).hexdigest()[:12] if blobs else None
+        if runs and runs[-1][0] == content:
+            runs[-1][2], runs[-1][3] = created, runs[-1][3] + 1
+        else:
+            runs.append([content, created, created, 1, sum(b[1] for b in blobs)])
+    if runs and runs[0][0] is None:
+        runs.pop(0)  # before the file existed
+    if not runs:
+        die(f"{os.path.join(index.folders[folder], *parts)} is in none of the {len(index.records(folder))} backups")
+    print(f"{'first seen':16}  {'last seen':16}  {'backups':>7}  {'stored':>7}  content")
+    for content, first, last, count, stored in runs:
+        print(f"{when(first):16}  {when(last):16}  {count:>7}  {stored if content else '':>7}  {content or '(absent)'}")
+
+
+def cmd_find(index, args):
+    pattern = nfc(args.pattern).lower()
+    name_ids = [i for i, n in index.db.execute("SELECT id, name FROM names")
+                if "/" not in n and fnmatch.fnmatchcase(nfc(n).lower(), pattern)]
+    if not name_ids:
+        die(f"no file or folder named {args.pattern} in any backup")
+    marks = ",".join("?" * len(name_ids))
+    hits = set()  # (containing tree, name, is folder)
+    for table, folder in (("tree_packed_blob_refs", False), ("tree_unpacked_blob_refs", False),
+                          ("tree_tree_refs", True)):
+        hits |= {(tree, name, folder) for tree, name in index.db.execute(
+            f"SELECT DISTINCT r.referring_tree_id, n.name FROM {table} r JOIN names n ON n.id = r.name_id "
+            f"WHERE r.name_id IN ({marks})", name_ids)}
+
+    roots = {}  # root tree -> {backed-up folder: last backup}
+    latest = {}  # backed-up folder -> its latest backup
+    for _, folder, created, _, _, _, root in index.records():
+        local = index.folders.get(folder, folder)
+        roots.setdefault(root, {})[local] = max(roots.get(root, {}).get(local, 0), created)
+        latest[local] = max(latest.get(local, 0), created)
+
+    memo = {}
+
+    def paths(tree):
+        """Every path `tree` was found at, with the last backup it was there."""
+        if tree not in memo:
+            found = dict(roots.get(tree, {}))
+            for parent, name in index.db.execute(
+                    "SELECT t.referring_tree_id, n.name FROM tree_tree_refs t JOIN names n ON n.id = t.name_id "
+                    "WHERE t.referred_to_tree_id = ?", (tree,)):
+                for path, last in paths(parent).items():
+                    child = f"{path}/{name}"
+                    found[child] = max(found.get(child, 0), last)
+            memo[tree] = found
+        return memo[tree]
+
+    results = {}  # path -> (last backup it was in, latest backup of its folder)
+    for tree, name, folder in hits:
+        for path, last in paths(tree).items():
+            root = next(r for r in latest if path == r or path.startswith(r.rstrip("/") + "/"))
+            full = f"{path}/{name}" + ("/" if folder else "")
+            results[full] = (max(last, results.get(full, (0,))[0]), latest[root])
+    print(f"{'last seen':16}  path")
+    for full, (last, newest) in sorted(results.items()):
+        print(f"{when(last):16}  {full}{'' if last == newest else '  (gone)'}")
+
+
+def cmd_ls(index, args):
+    folder, parts = index.locate(args.path)
+    records = index.records(folder)
+    if args.at:
+        cutoff = parse_when(args.at)
+        records = [r for r in records if r[2] <= cutoff]
+        if not records:
+            die(f"no backup at or before {args.at}")
+    _, _, created, _, _, _, root = records[-1]
+    tree = index.walk(root, parts)
+    if not tree:
+        die(f"{os.path.join(index.folders[folder], *parts)} is not a folder in the backup of {when(created)}")
+    dirs, files = index.entries(tree)
+    print(f"backup of {when(created)}")
+    for name in sorted(dirs | set(files), key=str.lower):
+        print(f"{'':>9}  {name}/" if name in dirs else f"{files[name]:>9}  {name}")
+
+
+def parse_when(text):
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d"):
+        try:
+            moment = dt.datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+        if fmt == "%Y-%m-%d":
+            moment += dt.timedelta(days=1, seconds=-1)  # a bare date means the end of that day
+        return moment.timestamp()
+    die(f"cannot read {text!r} as a date: use YYYY-MM-DD or 'YYYY-MM-DD HH:MM'")
+
+
+def human(size):
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1000:
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1000
+    return f"{size:.1f} TB"
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="arq", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("records", help="list the backups Arq keeps, oldest first")
+    p.add_argument("--limit", type=int, help="only the N most recent")
+    p.set_defaults(func=cmd_records)
+
+    p = sub.add_parser("versions", help="list the distinct versions of a file across all backups",
+                       description="Each row is a run of consecutive backups holding the same content. "
+                                   "Paths are local paths (relative to the current folder or ~), even for "
+                                   "files that no longer exist.")
+    p.add_argument("path")
+    p.set_defaults(func=cmd_versions)
+
+    p = sub.add_parser("find", help="find every path whose name matches, in any backup",
+                       description="PATTERN is a shell-style pattern matched against the whole name, "
+                                   "case-insensitively: 'settings.json', '*.sqlite', '*invoice*'.")
+    p.add_argument("pattern")
+    p.set_defaults(func=cmd_find)
+
+    p = sub.add_parser("ls", help="list a folder's contents in a backup (the latest by default)")
+    p.add_argument("path")
+    p.add_argument("--at", help="use the latest backup at or before this time: YYYY-MM-DD or 'YYYY-MM-DD HH:MM'")
+    p.set_defaults(func=cmd_ls)
+
+    args = parser.parse_args()
+    try:
+        args.func(Index(), args)
+    except sqlite3.Error as error:
+        die(f"{error} — Arq's index format may have changed in an update")
+    except BrokenPipeError:
+        pass
+
+
+if __name__ == "__main__":
+    main()
