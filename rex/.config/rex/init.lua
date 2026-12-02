@@ -334,7 +334,7 @@ rex.bind("cmd+l", "clear")
 rex.bind("cmd+j", "choose_tab")
 rex.bind("cmd+shift+j", "last_tab")
 rex.bind("cmd+o", "rat")
-rex.bind("cmd+shift+k", "last_session")
+rex.bind("cmd+shift+o", "last_session")
 
 -- Keys after ctrl+b, as they were in tmux
 rex.bind("ctrl+b>c", "client.tab.new")
