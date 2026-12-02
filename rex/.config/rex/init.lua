@@ -77,8 +77,10 @@ local function tab_title(tab, session_id)
     if p ~= nil and p.foreground ~= nil then
       local f = p.foreground
       -- The script an interpreter runs, or else the path the program
-      -- was started by, as Claude's binary is named after its version
-      local path = f.script or f.invoked_path or f.path
+      -- was started by, as Claude's binary is named after its version.
+      -- That path is missing once an update relinks it to a newer
+      -- binary, so the name it was started with comes next
+      local path = f.script or f.invoked_path or f.argv0 or f.path
       program = (path and path:match("[^/]+$")) or f.name
     end
     if title == nil then
