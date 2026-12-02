@@ -9,10 +9,15 @@ local function show(session_id, window_id)
   rex.client.queue("session.select", { session_id = session_id, window_id = window_id })
 end
 
+local function session_view(session_id)
+  local view, err = rex.session.view{ session_id = session_id }
+  if err ~= nil then error(err, 0) end
+  return view
+end
+
 -- The session's tabs, in order, and the session's name
 local function session_tabs(ctx)
-  local view, err = rex.session.view{ session_id = ctx.session_id }
-  if err ~= nil then error(err, 0) end
+  local view = session_view(ctx.session_id)
   return view.windows or {}, view.label
 end
 
@@ -42,17 +47,15 @@ local blocked_labels = {
   auth       = "needs login",
 }
 
-local function tab_status(tab, session_id)
+local function tab_status(blocks, session_id)
   local top
-  for _, layer in ipairs(tab.layers or {}) do
-    for _, block in ipairs(layer.blocks or {}) do
-      local s = rex.block.call(terminal, "program_status", {
-        block_id = block.block_id, session_id = session_id,
-      })
-      for _, r in ipairs(s and s.records or {}) do
-        if urgency[r.state] ~= nil and (top == nil or urgency[r.state] > urgency[top.state]) then
-          top = r
-        end
+  for _, block in ipairs(blocks) do
+    local s = rex.block.call(terminal, "program_status", {
+      block_id = block.block_id, session_id = session_id,
+    })
+    for _, r in ipairs(s and s.records or {}) do
+      if urgency[r.state] ~= nil and (top == nil or urgency[r.state] > urgency[top.state]) then
+        top = r
       end
     end
   end
@@ -63,6 +66,11 @@ local function tab_status(tab, session_id)
     return "working " .. top.progress .. "%"
   end
   return top.state
+end
+
+local function terminal_title(block_id, session_id)
+  local t = rex.block.call(terminal, "title", { block_id = block_id, session_id = session_id })
+  return t and t.title
 end
 
 -- A tab's title, the name it was given or else its focused pane's
@@ -84,10 +92,7 @@ local function tab_title(tab, session_id)
       program = (path and path:match("[^/]+$")) or f.name
     end
     if title == nil then
-      local t = rex.block.call(terminal, "title", {
-        block_id = block_id, session_id = session_id,
-      })
-      if t ~= nil then title = t.title end
+      title = terminal_title(block_id, session_id)
     end
   end
   return title or tab.label, program
@@ -211,16 +216,18 @@ rex.action{
     local items = {}
     for i, tab in ipairs(tabs) do
       local title, program = tab_title(tab, ctx.session_id)
-      local panes = 0
+      local blocks = {}
       for _, layer in ipairs(tab.layers or {}) do
-        panes = panes + #(layer.blocks or {})
+        for _, block in ipairs(layer.blocks or {}) do
+          blocks[#blocks + 1] = block
+        end
       end
       items[i] = {
         id       = tab.window_id,
         title    = i .. ": " .. (program or "?") .. (i == current and "•" or "") ..
-          (panes > 1 and " +" .. (panes - 1) or ""),
+          (#blocks > 1 and " +" .. (#blocks - 1) or ""),
         subtitle = title,
-        detail   = tab_status(tab, ctx.session_id),
+        detail   = tab_status(blocks, ctx.session_id),
       }
     end
 
@@ -277,6 +284,41 @@ local function create_session(name)
   return new.session_id
 end
 
+-- session.view records a visit even when called just to build a preview.
+-- Target lookups can find the same active tab and its panes without visiting it.
+local function session_preview(session)
+  local scope = { session = session.session_id }
+  local result = rex.call("target.resolve", {
+    scope = scope, kinds = { "block" }, queries = { "" },
+  })
+  local focused = result and result.results[1].target
+  if not focused or not focused.window_id then return session.label end
+
+  local list = rex.call("target.complete", {
+    scope = scope, kinds = { "window", "block" }, prefix = "",
+  })
+  local blocks = {}
+  local label
+  for _, item in ipairs(list and list.completions or {}) do
+    local target = item.target
+    -- A target can appear under both its label and its ID.
+    if item.form == "id" and target.window_id == focused.window_id then
+      if target.kind == "window" then
+        label = target.label
+      elseif target.kind == "block" then
+        blocks[#blocks + 1] = target
+      end
+    end
+  end
+
+  -- Target lookups expose the display label, including Rex's generated one.
+  local title = label
+  if not label or label == "Window " .. focused.window_id:sub(-8) then
+    title = terminal_title(focused.block_id, session.session_id) or label
+  end
+  return title or session.label, tab_status(blocks, session.session_id)
+end
+
 -- Pick a session, or type a name: a session with that name is shown,
 -- or else one is created in the directory zoxide ranks highest for
 -- it, as the rat fish function does, but from any tab, not only a
@@ -291,16 +333,12 @@ rex.action{
 
     local items = {}
     for i, s in ipairs(list.sessions or {}) do
-      local view = rex.session.view{ session_id = s.session_id }
-      local tab
-      for _, w in ipairs(view and view.windows or {}) do
-        if w.window_id == view.active_window_id then tab = w end
-      end
+      local title, status = session_preview(s)
       items[i] = {
         id       = s.session_id,
         title    = i .. ": " .. s.label .. (s.session_id == ctx.session_id and "•" or ""),
-        subtitle = tab and tab_title(tab, s.session_id) or s.label,
-        detail   = tab and tab_status(tab, s.session_id),
+        subtitle = title,
+        detail   = status,
       }
     end
 
@@ -311,19 +349,28 @@ rex.action{
       allow_other = true,
       confirm     = "Switch or create",
     }
+
     if id == nil then return end
 
     -- A typed name that is a session's label goes to that session
+    local name
     if type(id) == "table" then
-      local name = id.text
+      name = id.text
       if name == "" then return end
       id = nil
       for _, s in ipairs(list.sessions or {}) do
         if s.label == name then id = s.session_id end
       end
-      if id == nil then id = create_session(name) end
     end
 
+    if id ~= nil and id == ctx.session_id then return end
+
+    -- Record the two ends of a confirmed switch for last_session.
+    -- There is no session to leave when the app has none open, as
+    -- after closing the last one, and rat is then how to create one
+    if ctx.session_id then session_view(ctx.session_id) end
+    if id == nil then id = create_session(name) end
+    session_view(id)
     show(id)
   end,
 }
