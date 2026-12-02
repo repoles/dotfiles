@@ -41,9 +41,20 @@ command takes `--json`. This file covers only what `--help` does *not* tell you.
 
 ## The local DB is a snapshot — check freshness first
 
-No sync daemon runs on this machine (no LaunchAgent, no background `wacli sync`). The DB
-only holds what the last sync pulled, so **answering "did anything new arrive?" from a
-stale DB produces a confident wrong answer.**
+There is no LaunchAgent, but the user may keep a `wacli sync --follow` running by hand in
+a Rex pane. **Check first** whether one owns the store (swap `avant` for `pessoal`):
+
+```bash
+pid=$(sed -n 's/^pid=//p' ~/.local/state/wacli-avant/LOCK 2>/dev/null)
+ps -o command= -p "$pid" 2>/dev/null | grep -q -- 'sync --follow' && echo follow
+```
+
+(`LOCK` outlives the process that wrote it, so the `ps` is what proves it is running.)
+
+- **`follow` printed:** the store is live. Read it directly; do **not** run `sync --once`,
+  which would only wait for the lock and fail.
+- **Nothing printed:** the DB only holds what the last sync pulled, so **answering "did
+  anything new arrive?" from a stale DB produces a confident wrong answer.** Sync as below.
 
 ```bash
 wacli doctor            # STORE, AUTHENTICATED, CONNECTED, LAST_SYNC, MESSAGES, CHATS
@@ -51,7 +62,8 @@ wacli doctor            # STORE, AUTHENTICATED, CONNECTED, LAST_SYNC, MESSAGES, 
 
 **`LAST_SYNC` is not when the last sync ran**: it is the timestamp of the newest message in
 the store. A quiet hour looks exactly like a stale store, so it cannot prove freshness. If the
-question is about *recent* activity, always sync before answering — and say that you did:
+question is about *recent* activity and no `--follow` is running, always sync before
+answering — and say that you did:
 
 ```bash
 wacli sync --once --presence-mode quiet     # sync until idle, then exit
@@ -80,13 +92,28 @@ wacli sync --once --presence-mode quiet     # sync until idle, then exit
 
 ## One process per store
 
-The store takes a lock, and a sync running elsewhere (another session waiting on a reply)
-makes any write fail with *"store is locked (another wacli is running?)"*. Pass the global
-`--lock-wait 60s` on every write (`send`, `sync`, `media download`), and in a script that
-sends several items, check at the end that every one reported success instead of letting a
-`set -e` abort halfway with part of the batch delivered. In that script, send stderr to a
-file rather than `2>/dev/null` (a silent `2>/dev/null | jq` once hid a failed send), and once
-it finishes, confirm in `messages list` that everything arrived.
+The store takes a lock. What a write does when the lock is taken depends on who holds it:
+
+- **A `sync --follow` holds it:** `send`, `messages edit`, `media download`, `chats`
+  read/state changes, `presence` and `contacts save|check` are handed to it over
+  `.send.sock` in the store, and that works. But they try the lock first, honouring
+  `--lock-wait`, so **leave `--lock-wait` out**: with `--lock-wait 60s`, every send
+  stalls 60s before being handed over. Commands that are not handed over
+  (`history backfill`, `groups refresh|info`, `sync`) fail with *"store is locked"*;
+  ask the user to stop the pane for a moment instead.
+- **A `sync --once` or nothing holds it:** a `--once` sync does not take handed-over
+  writes, so pass the global `--lock-wait 60s` on every write (`send`, `sync`,
+  `media download`) to wait it out.
+
+Reading `wacli.db` with `sqlite3` directly: while a `--follow` runs, open it with
+`?mode=ro`. `?immutable=1` skips the WAL and misses the newest messages. With no sync
+running, only `?immutable=1` opens it.
+
+In a script that sends several items, check at the end that every one reported success
+instead of letting a `set -e` abort halfway with part of the batch delivered. In that
+script, send stderr to a file rather than `2>/dev/null` (a silent `2>/dev/null | jq` once
+hid a failed send), and once it finishes, confirm in `messages list` that everything
+arrived.
 
 The Bash tool's shell is zsh, which does not word-split parameter expansions:
 `${cap:+--caption "$cap"}` becomes **one** argument and wacli rejects it as
@@ -174,7 +201,7 @@ transcribe recent ones before summarizing a conversation (local whisper.cpp, not
 leaves the machine):
 
 ```bash
-wacli --lock-wait 60s media download --chat <CHAT_JID> --id <MSG_ID> --output x.ogg
+wacli --lock-wait 60s media download --chat <CHAT_JID> --id <MSG_ID> --output x.ogg  # no --lock-wait under --follow
 ffmpeg -i x.ogg -ar 16000 -ac 1 x.wav
 whisper-cli -m ~/.cache/whisper/ggml-large-v3-turbo-q5_0.bin -l pt -nt -np -f x.wav
 ```
