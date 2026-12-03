@@ -1,10 +1,7 @@
 function rat --description "Switch to a rex session or create one using zoxide"
-    set session $argv[1]
-    set id (rex ls --json | jq -r --arg label $session \
-        'first(.sessions[] | select(.label == $label) | .session_id) // empty')
-    if test -z "$id"
-        set dir (zoxide query $session); or return
-        set id (rex new $session -c $dir --json | jq -r .session_id); or return
+    if test (count $argv) -ne 1; or test -z "$argv[1]"
+        echo 'Usage: rat SESSION' >&2
+        return 2
     end
-    rex do session.select session_id=$id
+    rex do rat "name=$argv[1]"
 end

@@ -9,6 +9,18 @@ local function show(session_id, window_id)
   rex.client.queue("session.select", { session_id = session_id, window_id = window_id })
 end
 
+local function pick(options)
+  local choice, reason, detail = rex.ui.pick(options)
+  if choice == nil and reason ~= "cancelled" then
+    error(options.title .. ": " .. reason .. (detail and " (" .. detail .. ")" or ""), 0)
+  end
+  return choice
+end
+
+local function pause()
+  rex.exec({ "sleep", "0.2" })
+end
+
 local function session_view(session_id)
   local view, err = rex.session.view{ session_id = session_id }
   if err ~= nil then error(err, 0) end
@@ -40,7 +52,7 @@ end
 -- What the programs in a tab's panes say they are doing, through the
 -- Program Status Protocol, as a short label. The most urgent status
 -- of any pane wins, and idle or no status gives nil
-local urgency = { working = 1, done = 2, error = 3, blocked = 4 }
+local urgency = { done = 1, working = 2, error = 3, blocked = 4 }
 local blocked_labels = {
   permission = "needs permission",
   question   = "needs answer",
@@ -105,15 +117,24 @@ end
 local start_agent = (os.getenv("XDG_CONFIG_HOME") or os.getenv("HOME") .. "/.config") ..
   "/rex/scripts/start-agent.sh"
 
+-- The directory of the program in the pane, or else of the nearest
+-- process that started it, as the directory of one run as another
+-- user, such as with sudo, can't be read, but its shell's can
+local function pane_directory(block_id)
+  local p = rex.block.call(terminal, "process", { block_id = block_id })
+  if p == nil then return end
+  if p.foreground ~= nil and p.foreground.cwd ~= nil then
+    return p.foreground.cwd
+  end
+  for _, a in ipairs(p.ancestors or {}) do
+    if a.cwd ~= nil then return a.cwd end
+  end
+end
+
 -- Open a new tab running an agent in the focused pane's directory
 local function open_agent(ctx, agent)
   local cwd
-  if ctx.block_id ~= nil then
-    local p = rex.block.call(terminal, "process", { block_id = ctx.block_id })
-    if p ~= nil and p.foreground ~= nil then
-      cwd = p.foreground.cwd
-    end
-  end
+  if ctx.block_id ~= nil then cwd = pane_directory(ctx.block_id) end
 
   local win, err = rex.session.new_window{
     layout = rex.layout.block{
@@ -125,7 +146,7 @@ local function open_agent(ctx, agent)
 
   -- The app ignores a window it hasn't heard of yet, and no event
   -- says when it has, so give it a moment first
-  rex.exec({ "sleep", "0.2" })
+  pause()
   show(ctx.session_id, win.window_id)
 end
 
@@ -148,7 +169,7 @@ rex.action{
   title = "Clear Screen and Scrollback",
   run   = function(ctx, args)
     rex.block.call(terminal, "clear", { block_id = ctx.block_id })
-    rex.exec({ "sleep", "0.2" })
+    pause()
     rex.block.call(terminal, "clear", { block_id = ctx.block_id })
   end,
 }
@@ -233,7 +254,7 @@ rex.action{
 
     -- The id is the tab's window, not its position,
     -- as tabs can close or move while the list is open
-    local id = rex.ui.pick{
+    local id = pick{
       title       = session,
       placeholder = "Filter tabs…",
       items       = items,
@@ -262,9 +283,12 @@ rex.action{
 -- zoxide ranks highest for it, and give its id
 local function create_session(name)
   -- The server's PATH, from launchd, leaves out Homebrew
-  local z, err = rex.exec({ "/opt/homebrew/bin/zoxide", "query", name })
+  local z, err = rex.exec({ "/opt/homebrew/bin/zoxide", "query", "--", name })
   if err ~= nil then error(err, 0) end
-  if not z.ok then error("zoxide found no directory for " .. name, 0) end
+  if not z.ok then
+    local detail = z.stderr:gsub("%s+$", "")
+    error("zoxide query failed for " .. name .. (detail ~= "" and ": " .. detail or ""), 0)
+  end
 
   local new
   new, err = rex.call("session.create", {
@@ -280,7 +304,7 @@ local function create_session(name)
 
   -- The app ignores a session it hasn't heard of yet, as
   -- with a new window in open_agent, so give it a moment
-  rex.exec({ "sleep", "0.2" })
+  pause()
   return new.session_id
 end
 
@@ -319,57 +343,82 @@ local function session_preview(session)
   return title or session.label, tab_status(blocks, session.session_id)
 end
 
+local function list_sessions()
+  local list, err = rex.call("session.list")
+  if err then error(err, 0) end
+  return list.sessions or {}
+end
+
+local function pick_session(current)
+  local items = {}
+  for i, s in ipairs(list_sessions()) do
+    local title, status = session_preview(s)
+    items[i] = {
+      id       = s.session_id,
+      title    = i .. ": " .. s.label .. (s.session_id == current and "•" or ""),
+      subtitle = title,
+      detail   = status,
+    }
+  end
+  return pick{
+    title       = "Session",
+    placeholder = "Filter or create…",
+    items       = items,
+    allow_other = true,
+    confirm     = "Switch or create",
+  }
+end
+
 -- Pick a session, or type a name: a session with that name is shown,
 -- or else one is created in the directory zoxide ranks highest for
--- it, as the rat fish function does, but from any tab, not only a
--- shell. Sessions are listed like the tabs in choose_tab, by their
--- current tab
+-- it. The rat fish function gives the name, and skips the picker.
+-- Sessions are listed like the tabs in choose_tab, by their current tab
 rex.action{
   name  = "rat",
   title = "Go to Session or Create One with zoxide…",
+  args  = { name = "string?" },
   run   = function(ctx, args)
-    local list, err = rex.call("session.list")
-    if err ~= nil then error(err, 0) end
-
-    local items = {}
-    for i, s in ipairs(list.sessions or {}) do
-      local title, status = session_preview(s)
-      items[i] = {
-        id       = s.session_id,
-        title    = i .. ": " .. s.label .. (s.session_id == ctx.session_id and "•" or ""),
-        subtitle = title,
-        detail   = status,
-      }
-    end
-
-    local id = rex.ui.pick{
-      title       = "Session",
-      placeholder = "Filter or create…",
-      items       = items,
-      allow_other = true,
-      confirm     = "Switch or create",
-    }
-
-    if id == nil then return end
-
-    -- A typed name that is a session's label goes to that session
-    local name
-    if type(id) == "table" then
-      name = id.text
-      if name == "" then return end
-      id = nil
-      for _, s in ipairs(list.sessions or {}) do
-        if s.label == name then id = s.session_id end
+    local name = args.name
+    local id
+    if name == nil then
+      local choice = pick_session(ctx.session_id)
+      if choice == nil then return end
+      if type(choice) == "table" then
+        name = choice.text
+      else
+        id = choice
       end
     end
 
-    if id ~= nil and id == ctx.session_id then return end
+    -- A typed name that is a session's label goes to the first such
+    -- session, looked up now, as sessions can change while the
+    -- picker is open
+    if name ~= nil then
+      if name == "" then return end
+      for _, s in ipairs(list_sessions()) do
+        if s.label == name then
+          id = s.session_id
+          break
+        end
+      end
+    end
+
+    if id ~= nil and id == ctx.session_id then
+      -- The fish function may be run in a session the app isn't showing
+      if args.name then show(id) end
+      return
+    end
 
     -- Record the two ends of a confirmed switch for last_session.
     -- There is no session to leave when the app has none open, as
     -- after closing the last one, and rat is then how to create one
     if ctx.session_id then session_view(ctx.session_id) end
     if id == nil then id = create_session(name) end
+    -- Run by rex do, as the rat fish function does, the action
+    -- can view only the session it was called from until it
+    -- attaches to another
+    local _, err = rex.call("session.attach", { session_id = id })
+    if err ~= nil then error(err, 0) end
     session_view(id)
     show(id)
   end,
