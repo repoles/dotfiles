@@ -99,8 +99,9 @@ The store takes a lock. What a write does when the lock is taken depends on who 
   `.send.sock` in the store, and that works. But they try the lock first, honouring
   `--lock-wait`, so **leave `--lock-wait` out**: with `--lock-wait 60s`, every send
   stalls 60s before being handed over. Commands that are not handed over
-  (`history backfill`, `groups refresh|info`, `sync`) fail with *"store is locked"*;
-  ask the user to stop the pane for a moment instead.
+  (`messages revoke`, `history backfill`, `groups refresh|info`, `sync`) fail with
+  *"store is locked"*; ask the user to stop the pane (Ctrl-C) for a moment, and to
+  start it again afterwards. `messages edit` *is* handed over: editing never needs a stop.
 - **A `sync --once` or nothing holds it:** a `--once` sync does not take handed-over
   writes, so pass the global `--lock-wait 60s` on every write (`send`, `sync`,
   `media download`) to wait it out.
