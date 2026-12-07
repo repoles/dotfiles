@@ -42,7 +42,7 @@ command takes `--json`. This file covers only what `--help` does *not* tell you.
 ## The local DB is a snapshot — check freshness first
 
 There is no LaunchAgent, but the user may keep a `wacli sync --follow` running by hand in
-a Rex pane. **Check first** whether one owns the store (swap `avant` for `pessoal`):
+a terminal tab. **Check first** whether one owns the store (swap `avant` for `pessoal`):
 
 ```bash
 pid=$(sed -n 's/^pid=//p' ~/.local/state/wacli-avant/LOCK 2>/dev/null)
@@ -100,7 +100,7 @@ The store takes a lock. What a write does when the lock is taken depends on who 
   `--lock-wait`, so **leave `--lock-wait` out**: with `--lock-wait 60s`, every send
   stalls 60s before being handed over. Commands that are not handed over
   (`messages revoke`, `history backfill`, `groups refresh|info`, `sync`) fail with
-  *"store is locked"*; ask the user to stop the pane (Ctrl-C) for a moment, and to
+  *"store is locked"*; ask the user to stop the tab (Ctrl-C) for a moment, and to
   start it again afterwards. `messages edit` *is* handed over: editing never needs a stop.
 - **A `sync --once` or nothing holds it:** a `--once` sync does not take handed-over
   writes, so pass the global `--lock-wait 60s` on every write (`send`, `sync`,
@@ -146,10 +146,15 @@ works on your own recent messages, and recipients still saw the notification.
   them pick — do not guess with `--pick`.
 - **Never bulk-send.** One recipient per confirmed request; a loop over contacts is spam
   and risks the account.
-- **Space out consecutive messages** to the same recipient (text + files, several files):
-  wait a random 3–25 s between sends, e.g. `sleep $((3 + RANDOM % 23))`. The user worries
-  that Meta flags automated bursts and blocks wacli or the number itself. Put the sends in a
-  script and run it in the background, since a foreground `sleep` is blocked in the session.
+- **Space out consecutive messages** to the same recipient (text + files, several files).
+  The user worries that Meta flags automated bursts and blocks wacli or the number itself.
+  - **A follow sync with `--send-spacing` in its `ps` command line:** the sync already
+    waits that gap between handed-over sends, across every session. Send one after
+    another, with no `sleep`; each `send` returns only once its turn has come and it
+    went out.
+  - **Otherwise:** wait a random 3–25 s between sends yourself, e.g.
+    `sleep $((3 + RANDOM % 23))`. Put the sends in a script and run it in the background,
+    since a foreground `sleep` is blocked in the session.
 - `--message-escapes` is required for `\n` to become a real line break.
 - `send text|file --reply-to <MsgID> --reply-to-sender <JID>` quotes correctly on the phone,
   but the sent row in the local store has no `quoted_msg_id`. That is not a failure.
