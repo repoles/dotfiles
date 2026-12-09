@@ -36,5 +36,8 @@
     "Lua": {
       "enable_language_server": false,
     },
+    "Markdown": {
+      "soft_wrap": "none",
+    },
   },
 }
