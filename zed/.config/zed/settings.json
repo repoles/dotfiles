@@ -14,12 +14,13 @@
     // MonoLisaCode Ligatures
     "ss11": true,
     "ss13": true,
-    "cv01": true,
-    "cv02": true,
+    // "cv01": true,
+    // "cv02": true,
     "cv04": true,
     "cv05": true,
     "cv08": true,
-    "cv09": true
+    "cv09": true,
+    "cv11": true
   },
   "theme": {
     "mode": "system",
