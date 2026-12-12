@@ -454,12 +454,11 @@ rex.bind("ctrl+b>shift+w", "choose_tab")
 rex.bind("ctrl+b>s", "last_session")
 rex.bind("ctrl+b>shift+s", "rat")
 
--- Move between panes with shift and an arrow, without
--- the prefix, as tmux did. Programs no longer get these keys
-rex.bind("shift+left", "pane.focus.left")
-rex.bind("shift+right", "pane.focus.right")
-rex.bind("shift+up", "pane.focus.up")
-rex.bind("shift+down", "pane.focus.down")
+-- Leave shift+arrow shortcuts available to terminal programs like Codex.
+-- rex.bind("shift+left", "pane.focus.left")
+-- rex.bind("shift+right", "pane.focus.right")
+-- rex.bind("shift+up", "pane.focus.up")
+-- rex.bind("shift+down", "pane.focus.down")
 
 -- The app's sidebar of what agents and other programs are doing
 rex.bind("ctrl+b>shift+a", "client.sidebar.activity.toggle")
