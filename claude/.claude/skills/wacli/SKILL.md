@@ -156,6 +156,12 @@ works on your own recent messages, and recipients still saw the notification.
     `sleep $((3 + RANDOM % 23))`. Put the sends in a script and run it in the background,
     since a foreground `sleep` is blocked in the session.
 - `--message-escapes` is required for `\n` to become a real line break.
+- **Quote (`--reply-to`) only when it disambiguates**: when messages on *other* subjects came
+  after the one being answered. If the last messages are all on the same subject, send
+  without a quote. When the person sent several separate requests in a row, each answer
+  quotes its own request, the last one included; a message that only adds to the previous
+  one is not a new request. Decide before the first send and show the quoted message in
+  the draft: an edit cannot add a quote, so fixing it means revoking and resending.
 - `send text|file --reply-to <MsgID> --reply-to-sender <JID>` quotes correctly on the phone,
   but the sent row in the local store has no `quoted_msg_id`. That is not a failure.
 - `--reply-to` fails with *"stored message has no supported text content"* when the quoted
