@@ -155,6 +155,10 @@ works on your own recent messages, and recipients still saw the notification.
   - **Otherwise:** wait a random 3–25 s between sends yourself, e.g.
     `sleep $((3 + RANDOM % 23))`. Put the sends in a script and run it in the background,
     since a foreground `sleep` is blocked in the session.
+- **Open the draft with a greeting**: the period of the day and the person's name ("Boa tarde,
+  Jéssica!"). When their request opened with a greeting, return it. Only a reply in an exchange
+  still going back and forth within minutes goes without one. Put it in the draft shown for
+  confirmation; adding it later means editing a message already delivered.
 - `--message-escapes` is required for `\n` to become a real line break.
 - **Quote (`--reply-to`) only when it disambiguates**: when messages on *other* subjects came
   after the one being answered. If the last messages are all on the same subject, send
