@@ -72,7 +72,7 @@ things show <uuid> [<uuid>...]  # notes, checklist items, every date
   (`ORDER BY userModificationDate DESC`). If the likely item is there with the old
   content, ask the user to close the editor and retry. Don't act on a guess.
 
-## Writing — confirm first
+## Writing
 
 Writes go through `things:///json`, launched in the background with `open -g` (Things
 starts if it isn't running). The script then **polls the database until the change
@@ -81,9 +81,12 @@ really recorded it. Never write to the SQLite file itself: Things would not see 
 it can corrupt the database, and the change would never sync.
 
 Things syncs to the user's other devices through Things Cloud, so every write is real and
-shows up everywhere. **Before any write, state exactly what will change (which items, by
-title, and how) and get the user's go-ahead.** For a batch (e.g. completing 20 old
-repetitions), list them first.
+shows up everywhere. When the request already names the item and the change ("add a to-do
+to call Z tomorrow", "mark X as done"), that is the go-ahead: do it and report the result.
+**Otherwise, state exactly what will change (which items, by title, and how) and get the
+user's go-ahead first.** That covers items you picked yourself, batches (e.g. completing 20
+old repetitions; list them all), cancelling, and edits that overwrite content (`--tags`,
+`--notes`).
 
 ```bash
 # New to-do (goes to the Inbox unless --list or --when say otherwise)
